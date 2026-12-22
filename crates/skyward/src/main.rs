@@ -17,6 +17,8 @@ mod filework;
 mod haptics;
 #[cfg(target_os = "android")]
 mod input;
+#[cfg(any(target_os = "android", test))]
+mod input_refresh;
 #[cfg(target_os = "android")]
 mod keys;
 #[cfg(target_os = "android")]
@@ -37,6 +39,10 @@ mod secure;
 mod services;
 #[cfg(target_os = "android")]
 mod settings;
+#[cfg(any(target_os = "android", all(test, unix)))]
+mod startup;
+#[cfg(any(target_os = "android", test))]
+mod suspend;
 #[cfg(target_os = "android")]
 mod systems;
 #[cfg(target_os = "android")]
@@ -294,16 +300,16 @@ fn main() -> Result<()> {
             let props = skyward_info::installed_props(slot)?;
             let cfg = DeviceConfig::load(&config)?;
             let services: Vec<Started> = cfg.services.iter().filter(|s| s.runs_on(&props)).cloned().map(Started::from).collect();
-            let libraries = secure::libraries()?;
+            let libraries = secure::libraries(cfg.device.stage_vndk)?;
             services::start(&services, libraries.as_deref())?;
-            keys::start(&keys::found(slot, libraries.as_deref())?.steps?, &module_folders(&cfg)?)?;
+            keys::start(&keys::found(slot, libraries.as_deref())?.steps?, &module_folders(&cfg)?, &cfg)?;
             loop {
                 std::thread::park();
             }
         }
         #[cfg(target_os = "android")]
         Cmd::Keys => {
-            for line in keys::describe(&keys::found(booted_slot()?, secure::libraries()?.as_deref())?.steps?) {
+            for line in keys::describe(&keys::found(booted_slot()?, secure::libraries(false)?.as_deref())?.steps?) {
                 println!("{line}");
             }
             Ok(())
@@ -453,7 +459,7 @@ fn main() -> Result<()> {
             // keys are read from the partitions again, as it read them;
             // where they do not show, it started none.
             let mut programs = cfg.services.clone();
-            match booted_slot().and_then(|slot| keys::found(slot, secure::libraries()?.as_deref())?.steps) {
+            match booted_slot().and_then(|slot| keys::found(slot, secure::libraries(cfg.device.stage_vndk)?.as_deref())?.steps) {
                 Ok(steps) => programs.extend(keys::programs(&steps)),
                 Err(e) => eprintln!("the programs of the phone's keys are not known: {e:#}"),
             }
@@ -598,6 +604,9 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     if found.as_deref().is_ok_and(keys::serves_elements) {
         registering.push(skyward_omapi::SERVICE.to_string());
     }
+    if cfg.device.serve_wake_locks {
+        registering.push(suspend::SERVICE.to_string());
+    }
     registering.extend(cfg.wlan.iter().map(|w| w.service.clone()));
     // A program may register more than the recovery waits for, as the
     // WLAN's supplicant registers its maker's own service beside
@@ -610,7 +619,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
         secure::publish_descriptions(&told)?;
         skyward_sys::kmsg(&format!("the service directory is told of {} of the phone's own services", told.len()))?;
     }
-    let libraries = secure::libraries()?;
+    let libraries = secure::libraries(cfg.device.stage_vndk)?;
     if let Some(dir) = &libraries {
         skyward_sys::kmsg(&format!("the phone's own libraries are at {}", dir.display()))?;
     }
@@ -619,7 +628,7 @@ fn bring_up(cfg: &DeviceConfig, slot: skyward_vab::Slot, found: Result<keys::Fou
     for line in keys::describe(&steps) {
         skyward_sys::kmsg(&format!("for the phone's keys: {}", line.replace("\n  ", ", ")))?;
     }
-    keys::start(&steps, &module_folders(cfg)?)?;
+    keys::start(&steps, &module_folders(cfg)?, cfg)?;
     agree_on_the_notes_key(&registering)
 }
 
@@ -643,13 +652,22 @@ fn hand_over(owners: &[skyward_config::Owners]) -> Result<usize> {
     let id = |name: &str| ueventd::account(&known, name).with_context(|| format!("the phone has no account named {name}"));
     let mut handed = 0;
     for run in owners {
-        let (uid, gid) = (id(&run.user)?, id(&run.group)?);
+        let Some((uid, gid)) = startup::attempt(run.optional, "device accounts", || Ok((id(&run.user)?, id(&run.group)?)))? else {
+            continue;
+        };
         for path in &run.paths {
-            skyward_sys::wait_file(Path::new(path), FILES_MADE).context("wait for a file the modules just loaded make")?;
-            std::os::unix::fs::chown(path, Some(uid), Some(gid)).with_context(|| format!("give {path} to {}:{}", run.user, run.group))?;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(run.mode))
-                .with_context(|| format!("give {path} the mode {:o}", run.mode))?;
-            handed += 1;
+            let handed_one = startup::attempt(run.optional, "device nodes", || {
+                // Optional diagnostic files should not cost five seconds
+                // per absent path. Required driver nodes can appear late.
+                if !run.optional {
+                    skyward_sys::wait_file(Path::new(path), FILES_MADE).with_context(|| format!("wait for {path}"))?;
+                }
+                std::os::unix::fs::chown(path, Some(uid), Some(gid)).with_context(|| format!("give {path} to {}:{}", run.user, run.group))?;
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(run.mode))
+                    .with_context(|| format!("give {path} the mode {:o}", run.mode))?;
+                Ok(())
+            })?;
+            handed += usize::from(handed_one.is_some());
         }
     }
     Ok(handed)
@@ -781,14 +799,13 @@ fn recovery() -> Result<()> {
         std::fs::set_permissions(skyward_sys::RUN, std::fs::Permissions::from_mode(0o755))
             .with_context(|| format!("open {} to the recovery's other users", skyward_sys::RUN))?;
         skyward_sys::keep_log(Path::new(skyward_sys::LOG))?;
-        // adb is on unless its switch was turned off: with no settings kept,
-        // or none that can be read, a computer can still look into the
-        // phone. Turned off, adbd is never started, as init starts it only
-        // for a port that offers adb.
+        let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
+        // The Xiaomi 18 series uses vendor_boot. First start must not expose an
+        // unauthenticated root shell. Honour an existing explicit choice.
         #[cfg(target_os = "android")]
         let kept = settings::read()?;
         #[cfg(target_os = "android")]
-        skyward_sys::usb::set_adb(kept.adb());
+        skyward_sys::usb::set_adb(kept.adb_for_device(&cfg.device.codename));
         let rest = skyward_sys::usb::resting();
         // A recovery that ended with a function of its own in the port took
         // the port with it; going through "none" takes that function off.
@@ -804,7 +821,6 @@ fn recovery() -> Result<()> {
         if !request.work.lasts() {
             bcb::clear(&misc)?;
         }
-        let cfg = DeviceConfig::load(Path::new("/").join(ramdisk::CONFIG))?;
         skyward_sys::kmsg(&format!(
             "{} {} recovery up, misc command {:?} args {:?}, asking for {:?}",
             cfg.device.codename,
@@ -890,7 +906,7 @@ fn prepare(cfg: &DeviceConfig, slot: skyward_vab::Slot) -> Result<Vec<skyward_co
             for m in &mounts.partitions {
                 skyward_sys::kmsg(&format!("mounted {} on {} ({})", m.partition, m.mount_point.display(), m.filesystem))?;
             }
-            let found = secure::libraries().and_then(|libraries| keys::found(slot, libraries.as_deref()));
+            let found = secure::libraries(cfg.device.stage_vndk).and_then(|libraries| keys::found(slot, libraries.as_deref()));
             let steps = found.as_ref().ok().and_then(|found| found.steps.as_deref().ok());
             let programs = steps.map(keys::programs).unwrap_or_default();
             // Without them the screen still shows and the keys still work,

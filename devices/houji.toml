@@ -5,6 +5,11 @@ model = "Xiaomi 14"
 ab = true
 soc = { hans = "第三代骁龙®8移动平台", hant = "Snapdragon® 8 Gen 3 行動平台", en = "Snapdragon® 8 Gen 3 Mobile Platform" }
 os_version_prop = "ro.mi.os.version.incremental"
+# NXP Weaver requests a wake lock on its first call. Its Android 17
+# framework daemon cannot register with the Android 14 recovery directory.
+serve_wake_locks = true
+# Keep the VNDK loop independent of system_ext when the system updates.
+stage_vndk = true
 
 [display]
 # persist.sys.miui_resolution in the odm partition's build.prop, which is
@@ -35,9 +40,15 @@ writes = [{ path = "/sys/class/touch/touch_dev/enable_touch_raw", value = "0" }]
 # down and sets how the memory bus scales. Without it the CPUs stay at
 # their highest clock and voltage even while idle, and the phone slowly
 # heats up.
+# The persist partition holds the WLAN MAC and what the vendor's DRM
+# libraries read; keep it mounted, as the phone does.
+[partitions]
+mounted = ["persist"]
+
 [[service]]
 path = "/vendor/bin/sh"
 args = ["/vendor/bin/init.kernel.post_boot.sh"]
+optional = true
 libraries = ["/system/lib64", "/vendor/lib64"]
 oneshot = true
 user = "root"
@@ -50,14 +61,16 @@ groups = ["root", "system", "wakelock", "graphics"]
 # vendor partition's firmware folder with the modem's, as the 13 Ultra's
 # does, so the settings and the MAC address are given to the loader again:
 # the settings from the vendor partition, the address from where the
-# vendor's link points in persist. wpa_supplicant runs on the recovery's
+# vendor's link points in the already mounted persist partition, without
+# mounting that filesystem a second time. wpa_supplicant runs on the recovery's
 # own libraries before the vendor partition's, as on the 17 Ultra.
 [wlan]
 modules = ["rfkill", "qca_cld3_kiwi_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+release = [{ path = "/sys/kernel/cnss/fs_ready", value = "0" }]
 firmware = [
     { name = "wlan/qca_cld/kiwi_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/kiwi_v2/WCNSS_qcom_cfg.ini" },
-    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", partition = "persist", path = "kiwi_v2/wlan_mac.bin" },
+    { name = "wlan/qca_cld/kiwi_v2/wlan_mac.bin", path = "/mnt/vendor/persist/wlan/wlan_mac.bin", optional = true },
 ]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
@@ -75,7 +88,7 @@ server = "https://update.miui.com/updates/miotaV3.php"
 # on top of.
 [stock]
 version = "OS4.0.2.0.XNCCNXM"
-package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.2.0.XNCCNXM/houji-ota_full-OS4.0.2.0.XNCCNXM-user-17.0-967212a3b0.zip"
+package = "https://cdnorg.d.miui.com/OS4.0.2.0.XNCCNXM/houji-ota_full-OS4.0.2.0.XNCCNXM-user-17.0-967212a3b0.zip"
 recovery = "9fbcf91f16c745f7030e56a5afa2dc7653ab5a6e5ae0ab6e8b2859a2db14cbfe"
 
 # qcom-hv-haptics (qcom,hv-haptics in its dtbo), whose driver says the

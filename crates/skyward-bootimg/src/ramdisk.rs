@@ -48,14 +48,38 @@ pub struct Ramdisk {
     pub entries: Vec<Entry>,
 }
 
+/// The compression of a stock recovery ramdisk, kept when it is repacked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compression {
+    Lz4Legacy,
+    Gzip,
+}
+
 impl Ramdisk {
     /// Unpack an LZ4 (legacy framing) compressed newc archive, as Android
     /// boot images carry.
     pub fn decode(compressed: &[u8]) -> Result<Self> {
         let mut cpio = Vec::new();
         lz4_flex::frame::FrameDecoder::new(compressed).read_to_end(&mut cpio).context("lz4 decode")?;
+        Self::archive_entries(&cpio)
+    }
+
+    /// Unpack a stock ramdisk and remember how to pack it again.
+    pub fn decode_any(packed: &[u8]) -> Result<(Self, Compression)> {
+        if packed.starts_with(&LZ4_LEGACY_MAGIC.to_le_bytes()) {
+            return Ok((Self::decode(packed)?, Compression::Lz4Legacy));
+        }
+        if !packed.starts_with(&[0x1f, 0x8b]) {
+            bail!("unknown ramdisk compression, starting {:02x?}", &packed[..packed.len().min(4)]);
+        }
+        let mut cpio = Vec::new();
+        flate2::bufread::MultiGzDecoder::new(packed).read_to_end(&mut cpio).context("gzip decode")?;
+        Ok((Self::archive_entries(&cpio)?, Compression::Gzip))
+    }
+
+    fn archive_entries(cpio: &[u8]) -> Result<Self> {
         let mut entries = Vec::new();
-        let mut rest = Cursor::new(cpio.as_slice());
+        let mut rest = Cursor::new(cpio);
         loop {
             let mut r = NewcReader::new(rest).context("cpio entry")?;
             if r.entry().is_trailer() {
@@ -85,6 +109,18 @@ impl Ramdisk {
     /// unpacker reads no other LZ4 framing) at its highest compression.
     pub fn encode(&self) -> Result<Vec<u8>> {
         lz4_tool(&self.archive()?)
+    }
+
+    /// Repack a recovery ramdisk using its original compression.
+    pub fn encode_as(&self, compression: Compression) -> Result<Vec<u8>> {
+        match compression {
+            Compression::Lz4Legacy => self.encode(),
+            Compression::Gzip => {
+                let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+                gz.write_all(&self.archive()?).context("gzip encode")?;
+                gz.finish().context("gzip encode")
+            }
+        }
     }
 
     /// Pack as a newc archive, uncompressed.
@@ -319,6 +355,20 @@ mod tests {
         assert_eq!((bin.mode, bin.data.as_slice()), (S_IFREG | 0o750, b"binary".as_slice()));
         assert_eq!(back.find("dev/console").unwrap().rdev, (5, 1));
         assert!(rd.add("system/bin/recovery", 0o644, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn repacking_keeps_the_stock_ramdisk_compression() {
+        let mut rd = Ramdisk { entries: Vec::new() };
+        rd.add("system/bin/recovery", 0o750, b"binary".to_vec()).unwrap();
+        for compression in [Compression::Lz4Legacy, Compression::Gzip] {
+            let packed = rd.encode_as(compression).unwrap();
+            let (back, detected) = Ramdisk::decode_any(&packed).unwrap();
+            assert_eq!(detected, compression);
+            assert_eq!(back.archive().unwrap(), rd.archive().unwrap());
+        }
+        assert!(Ramdisk::decode_any(b"unknown").is_err());
+        assert!(Ramdisk::decode_any(&[0x1f, 0x8b]).is_err());
     }
 
     /// What the reference `lz4` tool unpacks `packed` to.

@@ -1,0 +1,184 @@
+# Xiaomi 18 Pro Max, Android 17 / SDK 37. Notes below refer to the initial Beta only.
+# Firmware checked offline; hardware validation is still required.
+# mi_ext/etc/build.prop: ro.mi.os.version.incremental=OS4.0.100.2.XEOCNXM
+# The generic system partition instead reports 17OS4.1.261218.235335396.QCPECN.S.
+# 67 OTA partitions, no standalone recovery. Use scripts/build-madrid.py,
+# NOT skyward-pack recovery. vendor_boot v4, 134217728 bytes, 4096-byte pages,
+# [PLATFORM, RECOVERY, NONE/16K], DTB 2154706 bytes, bootconfig 311 bytes.
+# Only the RECOVERY fragment is replaced; stock hashes are pinned per track and version in ci/.
+# Do not create a [stock] recovery hash for this device.
+
+[device]
+codename = "madrid"
+brand = "Xiaomi"
+model = "Xiaomi 18 Pro Max"
+ab = true
+# odm/etc/build.prop: ro.soc.model; no unverified marketing name.
+soc = { hans = "SM8975", hant = "SM8975", en = "SM8975" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+# Read off the phone: wm size 1208x2624, wm density 480. The odm
+# partition's build.prop carries the same in persist.sys.miui_resolution.
+[display]
+width = 1208
+height = 2624
+density = 480
+
+# Both panels advertise INPUT_PROP_DIRECT. On this build the main panel
+# (1208 x 2624 at 100 units/px) was event6, but the rear one (976 x 596)
+# was listed first. Event numbers can change across boots.
+[touch]
+input_name = "Xiaomi_Touch_Input_0"
+
+# vendor_dlkm/lib/modules/modules.load lists these drivers; modules.dep
+# requires xiaomi_touch for both Goodix controllers. The platform recovery
+# list has no Goodix driver. Keep the two matching drivers in stock order.
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+load = ["xiaomi_touch", "goodix_core_9926", "goodix_core"]
+
+# The WLAN firmware is on the modem partition, which the phone mounts at
+# /vendor/firmware_mnt and its own recovery leaves unmounted. The chip is
+# Qualcomm's fig_v2: on the running system qca_cld3_fig_v2 is the module
+# loaded, 13.8 MB, on top of cnss2.
+[firmware]
+partition = "modem"
+
+# The persist partition, which the phone mounts at /mnt/vendor/persist.
+[partitions]
+mounted = ["persist"]
+
+# Do not offer changes to verification on this untested bootloader.
+[avb]
+writable = false
+verification = false
+
+# What /odm/etc/init/vendor.xiaomi.hw.touchfeature-service.rc hands to the
+# system user on boot, read off the phone: each node is chown system system
+# and then chmod. The first is the one node at 0666, the rest at 0664.
+[[owners]]
+user = "system"
+group = "system"
+mode = 0o666
+paths = ["/dev/xiaomi-touch"]
+
+[[owners]]
+user = "system"
+group = "system"
+mode = 0o664
+optional = true
+paths = [
+    # Only what this phone actually makes. The rc names more — the knock and
+    # thp devices, the tp_dev folder, gesture_single_tap_state, clicktouch_raw,
+    # the /proc selftest nodes, the prox and thp tuning files — and none of
+    # those appear here, so naming them only makes Skyward wait five seconds
+    # for each before giving up on the whole phase, which is long enough that
+    # the services below never start.
+    "/sys/class/touch/touch_dev/fod_press_status",
+    "/sys/class/touch/touch_dev/fod_attn_test",
+    "/sys/class/touch/touch_dev/fod_low_attn",
+    "/sys/class/touch/touch_dev/fod_test",
+    "/sys/class/touch/touch_dev/palm_sensor",
+    "/sys/class/touch/touch_dev/palm_sensor_1",
+    "/sys/class/touch/touch_dev/panel_color",
+    "/sys/class/touch/touch_dev/panel_display",
+    "/sys/class/touch/touch_dev/panel_vendor",
+    "/sys/class/touch/touch_dev/resolution_factor",
+    "/sys/class/touch/touch_dev/abnormal_event",
+    "/sys/class/touch/touch_dev/enable_touch_raw",
+    "/sys/class/touch/touch_dev/power",
+    "/sys/class/touch/touch_dev/subsystem",
+    "/sys/class/touch/touch_dev/uevent",
+    "/sys/class/touch/touch_dev/touch_finger_status",
+    "/sys/class/touch/touch_dev/touch_gesture_debug",
+    "/sys/class/touch/touch_dev/touch_ic_buffer",
+    "/sys/class/touch/touch_dev/touch_log_level",
+    "/sys/class/touch/touch_dev/touch_doze_analysis",
+    "/sys/class/touch/touch_dev/touch_thp_ic_cmd",
+    "/sys/class/touch/touch_dev/touch_thp_ic_cmd_data",
+    "/sys/class/touch/touch_dev/touch_vendor",
+    "/sys/class/touch/touch_dev/weak_doubletap_sensor",
+]
+
+# /vendor/etc/init/hw/init.qti.kernel.rc:177 starts kernel-post-boot as
+# class core, user root, group root system wakelock graphics, oneshot.
+# Without it the CPUs stay at their highest clock and the phone heats up.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+optional = true
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# The panel runs in THP mode. The kernel driver registers an input device that
+# advertises every multitouch axis, and then reports nothing through it: on
+# this phone the panel is read in userspace, by libtouchreport.so through
+# /dev/xiaomi-touch, which is what feeds the input device. touch_report_debug
+# is the smallest program that starts that pipeline; it links libc, libm,
+# libdl and that library, and nothing of the Android framework, so it can run
+# here. Whether it is enough to make touches arrive is what this is for.
+# The library path matters: the HAL module it loads needs libnetd_client.so,
+# which is only in the system partition, mounted here at /mnt/system and with
+# a system folder of its own inside that. Without /mnt/system/system/lib64 on
+# the path, dlopen of the HAL fails, nothing is read from the panel, and no
+# touch arrives. With it, the daemon registers its HAL and algorithm modules
+# and starts feeding the input device.
+[[service]]
+path = "/odm/bin/touch_report_debug"
+optional = true
+libraries = [
+    "/odm/lib64",
+    "/vendor/lib64",
+    "/mnt/system/system/lib64",
+    "/mnt/system/system_ext/lib64",
+    "/system/lib64",
+]
+user = "root"
+groups = ["root", "system", "input", "uhid"]
+
+# Qualcomm's fig_v2 over PCIe, on top of cnss2, which the running system
+# loads as qca_cld3_fig_v2. Its settings are the only file the phone keeps
+# for it under /vendor/etc/wifi/fig_v2, and the driver looks for that under
+# wlan/qca_cld/fig_v2 on the firmware path. The MAC address the stock vendor
+# recovery takes from persist is not given here; the driver falls back to the
+# one the persist link names.
+[wlan]
+modules = ["qca_cld3_fig_v2"]
+writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+firmware = [
+    { name = "wlan/qca_cld/fig_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/fig_v2/WCNSS_qcom_cfg.ini" },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+# No unverified OTA URL or standalone recovery target. No haptics
+# configuration until the motor has been tested on this build.
+# The motor is aw8693xs-i2c: it shows up as the LED class device aw_vibrator,
+# says the motor's resonant frequency in f0 (read back as 1225, so 122.5 Hz),
+# and its force feedback input device aw-haptic-hv on event5 advertises EV_FF
+# with effect types 0x120070000, which is what Skyward looks for. Writing 300
+# to /sys/class/leds/aw_vibrator/brightness turns the motor, so the hardware
+# and the node are right.
+#
+# Turning this on as
+#
+#   [haptics]
+#   resonance = "/sys/class/leds/aw_vibrator/f0"
+#   strength = { lightest = 0.25, strongest = 0.75 }
+#
+# does not work: Skyward dies with "recovery failed: load the click: Math
+# result not representable (os error 34)" within a second of the pages coming
+# up, init starts it again, and it does that every minute or so. The driver
+# does get driven — aw8693xs_play_mode enters cont mode and reads f0 back — so
+# the failure is in the waveform Skyward makes from that frequency, not in
+# finding the motor. Left off until that is understood; a crash loop is worse
+# than no vibration.
+
+# Xiaomi's full-package query only. No standalone recovery partition.
+[update]
+server = "https://update.miui.com/updates/miotaV3.php"

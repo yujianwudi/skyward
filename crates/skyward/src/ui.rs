@@ -171,17 +171,22 @@ fn normal_max(max: u32) -> Result<u32> {
         let cell: [u8; 4] = bytes.as_slice().try_into().map_err(|_| anyhow!("{} is not one cell", path.display()))?;
         Ok(u32::from_be_bytes(cell))
     };
-    let (normal, full) = NORMAL_MAX
-        .iter()
-        .find(|(normal, _)| node.join(normal).exists())
-        .with_context(|| format!("panel {name} gives its normal maximum as none of {NORMAL_MAX:?}"))?;
+    // Some panels only expose the hardware maximum, not a separate normal
+    // brightness limit. Keep their backlight usable across the full range.
+    let Some((normal, full)) = NORMAL_MAX.iter().find(|(normal, _)| node.join(normal).exists()) else {
+        let _ = skyward_sys::kmsg(&format!("panel {name} gives no normal maximum; using backlight maximum {max}"));
+        return Ok(max);
+    };
     let (normal, full) = (cell(normal)?, cell(full)?);
     ensure!(normal > 0 && normal <= full, "panel {name}: normal maximum {normal} out of {full}");
     Ok((f64::from(max) * f64::from(normal) / f64::from(full)).round() as u32)
 }
 
 /// Leave recovery for the chosen target.
-fn power(target: Target) -> Result<()> {
+fn power(target: Target, radio: &mut Option<wlan::Worker>) -> Result<()> {
+    // Dropping the worker requests shutdown and joins it. Finish the
+    // device's WLAN release sequence before asking init to reboot.
+    drop(radio.take());
     skyward_sys::power(match target {
         Target::System => Power::System,
         Target::Recovery => Power::Recovery,
@@ -1425,7 +1430,13 @@ impl<'a> Pages<'a> {
             skyward_info::DeviceInfo::of_config(cfg, battery)
         });
         let fonts = Fonts::load(font, 0, mono)?;
-        let mut surface = KmsSurface::open("/dev/dri/card0")?;
+        let mut surface = if cfg.touch.input_name.is_some() {
+            // Dual-panel phones need the matching display as well as the
+            // named front digitizer, regardless of DRM connector order.
+            KmsSurface::open_for_size("/dev/dri/card0", Some((cfg.display.width, cfg.display.height)))?
+        } else {
+            KmsSurface::open("/dev/dri/card0")?
+        };
         let (w, h) = surface.size();
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
@@ -1439,7 +1450,7 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
+        let inputs = Inputs::open(w, h, &cfg.touch)?;
         let started = Instant::now();
         let control = Control::open()?;
         let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
@@ -1498,6 +1509,7 @@ impl<'a> Pages<'a> {
             }
         };
         app.take_settings(kept.held(), named);
+        app.state.adb = kept.adb_for_device(&cfg.device.codename);
         for what in missing {
             app.started_without(what);
         }
@@ -1787,7 +1799,7 @@ impl<'a> Pages<'a> {
         if let Some(w) = &cfg.wlan {
             self.app.state.wlan = Some(Wlan::default());
             let modules = cfg.modules.sources.iter().map(|s| skyward_modules::source_dir(s)).collect::<Result<Vec<_>>>()?;
-            let libraries = secure::libraries().unwrap_or_else(|e| {
+            let libraries = secure::libraries(cfg.device.stage_vndk).unwrap_or_else(|e| {
                 let _ = skyward_sys::kmsg(&format!("the vendor interface's libraries are not open: {e:#}"));
                 None
             });
@@ -1810,7 +1822,7 @@ impl<'a> Pages<'a> {
         let now = monotonic_ms();
         if self.leave_at.is_some_and(|at| now >= at) {
             self.leave_at = None;
-            power(self.leave)?;
+            power(self.leave, &mut self.wlan)?;
         }
         if !self.touch_known && self.started.elapsed() >= TOUCH_WAIT {
             self.touch_known = true;
@@ -1965,6 +1977,9 @@ impl<'a> Pages<'a> {
                     fs::write(path, &self.screen.data).with_context(|| format!("write {}", path.display()))?;
                 }
                 shown = true;
+            }
+            if self.blanked {
+                self.inputs.rearm();
             }
             self.blanked = false;
         } else if !self.blanked {
@@ -2203,7 +2218,7 @@ impl Pages<'_> {
                     if again {
                         bcb::write(&self.misc, &bcb::Bcb { command: "boot-rescue".into(), args: Vec::new() })?;
                     }
-                    power(target)?;
+                    power(target, &mut self.wlan)?;
                 }
             }
         }
@@ -2457,7 +2472,7 @@ impl Pages<'_> {
                     }
                     self.switch_asked = false;
                     self.switched = true;
-                    power(Target::System)?;
+                    power(Target::System, &mut self.wlan)?;
                 }
                 systems::Event::Failed(why) => {
                     skyward_sys::kmsg(&format!("work on the systems failed: {why}"))?;
@@ -2845,7 +2860,7 @@ impl Pages<'_> {
             // still kept in misc asked.
             Effect::Reboot(target) => {
                 self.done_with_request()?;
-                power(target)?
+                power(target, &mut self.wlan)?
             }
             Effect::Dismiss => self.done_with_request()?,
             Effect::FactoryReset { keep, systems } => self.reset(keep, systems, now)?,

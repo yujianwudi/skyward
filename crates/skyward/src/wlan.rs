@@ -55,6 +55,9 @@ const SOCKET_WAIT: Duration = Duration::from_secs(10);
 /// How long the supplicant gets to end once asked to.
 const END_WAIT: Duration = Duration::from_secs(3);
 
+/// How long the driver is given to stop the chip before it is unloaded.
+const PUT_AWAY_WAIT: Duration = Duration::from_millis(300);
+
 /// How often a network joined is read for its signal.
 const POLL: Duration = Duration::from_secs(5);
 
@@ -408,6 +411,11 @@ impl Station {
         }
         if let Err(e) = iface::set_up(&self.cfg.interface, false) {
             let _ = skyward_sys::kmsg(&format!("{e:#}"));
+        }
+        // Only devices with an explicit shutdown sequence opt into driver
+        // removal. A failed startup can leave fs_ready set without a netdev.
+        if !self.cfg.release.is_empty() && self.state.power != Power::Off {
+            put_away(&self.cfg);
         }
         self.trying = None;
         self.state = Wlan::default();
@@ -783,6 +791,37 @@ fn bring_up(cfg: &Config, modules: &[PathBuf]) -> Result<()> {
 /// ready to have it taken up yet.
 fn still_coming_up(e: &anyhow::Error) -> bool {
     e.chain().filter_map(|c| c.downcast_ref::<std::io::Error>()).any(|io| io.raw_os_error() == Some(libc::EBUSY))
+}
+
+/// Set the chip's switch back and unload its driver, so the system's own
+/// driver can start it cold after a restart.
+fn put_away(cfg: &Config) {
+    for w in &cfg.release {
+        if let Err(e) = fs::write(&w.path, &w.value) {
+            let _ = skyward_sys::kmsg(&format!("{} is not given {}: {e}", w.path, w.value));
+        }
+    }
+    thread::sleep(PUT_AWAY_WAIT);
+    let mut why = None;
+    for attempt in 0..3 {
+        match skyward_modules::unload(&cfg.modules) {
+            Ok(gone) => {
+                if !gone.is_empty() {
+                    let _ = skyward_sys::kmsg(&format!("{} left the kernel", gone.join(", ")));
+                }
+                return;
+            }
+            Err(e) => {
+                why = Some(format!("{e:#}"));
+                if attempt < 2 {
+                    thread::sleep(PUT_AWAY_WAIT);
+                }
+            }
+        }
+    }
+    if let Some(why) = why {
+        let _ = skyward_sys::kmsg(&format!("the WLAN driver stays in the kernel: {why}"));
+    }
 }
 
 /// Put a file the driver asks for where the firmware loader looks. One the

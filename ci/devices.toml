@@ -1,0 +1,76 @@
+# 正式版底包。独立 recovery 机型的默认配置由本表同步。
+# 维护说明见 BUILDS.md。原厂 incremental 是构建分支证据，不是公开发布承诺。
+[madrid]
+name = "小米 18 Pro Max"
+partition = "vendor_boot"
+mib = 128
+track = "stable"
+incremental = "17OS4.0.261202.152510294.QCPECN.S"
+version = "OS4.0.36.0.XEOCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.36.0.XEOCNXM/madrid-ota_full-OS4.0.36.0.XEOCNXM-user-17.0-b5a7b1ef20.zip"
+sha256 = "0b0f33b27896679cd4bb08a0af6ecfb632ac310360f2a85fe7e0e959f7a36963"
+ota_size = 12471968785
+payload_offset = 5155
+payload_size = 12471959957
+metadata_size = 444945
+metadata_sha256 = "a928e9d993f16ee6b6cbabcf56697119f69b06432df8c5fc906310462c23cc84"
+
+[hongkong]
+name = "小米 18 Pro"
+partition = "vendor_boot"
+mib = 128
+track = "stable"
+incremental = "17OS4.0.261202.144012061.QCPECN.S"
+version = "OS4.0.36.0.XFRCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.36.0.XFRCNXM/hongkong-ota_full-OS4.0.36.0.XFRCNXM-user-17.0-71079bb7f2.zip"
+sha256 = "40744826d930e512560c77936c737ce830eafb742a0da5c515636b71ac34bd0d"
+ota_size = 12341433808
+payload_offset = 5205
+payload_size = 12341424930
+metadata_size = 438285
+metadata_sha256 = "0d6ac5efeca10a60dccf882e00077efff64580bf76968fee44b405ca10f75cf8"
+
+[venice]
+name = "小米 18"
+partition = "vendor_boot"
+mib = 128
+track = "stable"
+incremental = "17OS4.0.261201.203303415.QCPECN.S"
+version = "OS4.0.6.0.XEQCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.6.0.XEQCNXM/venice-ota_full-OS4.0.6.0.XEQCNXM-user-17.0-925b8cf121.zip"
+sha256 = "d1f8d9c8474bb6c7bd0a07a8e8bdb206d556b16db1bd4937621b13488738af7e"
+ota_size = 11754193574
+payload_offset = 5145
+payload_size = 11754184756
+metadata_size = 422139
+metadata_sha256 = "d38eb3802d549f56d81b4f4f0660aafb003e5c2ef8e355820724849c33d8aecb"
+
+[songyuan]
+name = "REDMI K100 Pro Max"
+partition = "recovery"
+mib = 100
+track = "stable"
+incremental = "17OS4.0.261120.205007424.QCPECN.S"
+version = "OS4.0.9.0.XGNCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.9.0.XGNCNXM/songyuan-ota_full-OS4.0.9.0.XGNCNXM-user-17.0-297fd10336.zip"
+sha256 = "e3afbd5b61590bcab7c95e2d8745bd157ae134004e7f0f82685712226600208f"
+
+[nezha]
+name = "小米 17 Ultra"
+partition = "recovery"
+mib = 100
+track = "stable"
+incremental = "17OS4.0.261202.150443953.QCPECN.S"
+version = "OS4.0.9.0.XPACNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.9.0.XPACNXM/nezha-ota_full-OS4.0.9.0.XPACNXM-user-17.0-6216fd8644.zip"
+sha256 = "6a9a7c01c9d159e446d8e5f720aed822bc62c046c032a09a1ff7d3c6b93c0226"
+
+[houji]
+name = "小米 14"
+partition = "recovery"
+mib = 100
+track = "stable"
+incremental = "17OS4.0.261123.204402853.QCPECN.S"
+version = "OS4.0.2.0.XNCCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.2.0.XNCCNXM/houji-ota_full-OS4.0.2.0.XNCCNXM-user-17.0-967212a3b0.zip"
+sha256 = "9fbcf91f16c745f7030e56a5afa2dc7653ab5a6e5ae0ab6e8b2859a2db14cbfe"

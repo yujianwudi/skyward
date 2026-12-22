@@ -12,8 +12,7 @@ use std::time::{Duration, Instant};
 /// were built against.
 const BUNDLE_DIRS: [&str; 4] = ["/mnt/system_ext/apex", "/mnt/system/system/apex", "/mnt/product/apex", "/vendor/apex"];
 
-/// The file inside a bundle that holds its filesystem. It is stored whole,
-/// so the bundle can be opened where it lies.
+/// The file inside a bundle that holds its filesystem.
 const BUNDLE_IMAGE: &str = "apex_payload.img";
 
 /// Where Android opens its bundles, and the directory of 64-bit libraries
@@ -90,7 +89,7 @@ pub fn prepare_hardware_directory(wanted: &[String]) -> Result<()> {
     // installed system's programs are loaded by the installed system's
     // loader rather than by the older one a recovery carries.
     let loader = Path::new(EARLY_LOADER);
-    let from = bundle(RUNTIME_BUNDLE)?
+    let from = bundle(RUNTIME_BUNDLE, false)?
         .map(|at| at.join(BUNDLE_LOADER))
         .filter(|p| p.is_file())
         .with_context(|| format!("the installed system carries no {RUNTIME_BUNDLE}, which holds the loader its own programs ask for"))?;
@@ -158,15 +157,15 @@ fn describe_hardware(wanted: &[String]) -> Result<String> {
 /// Open the bundle of libraries the phone's own partitions were built
 /// against and give the directory they are in. A phone whose partitions
 /// need no bundle has none to open.
-pub fn libraries() -> Result<Option<PathBuf>> {
+pub fn libraries(stage_vndk: bool) -> Result<Option<PathBuf>> {
     let Some(version) = skyward_sys::prop(VENDOR_INTERFACE) else { return Ok(None) };
-    Ok(bundle(&format!("com.android.vndk.v{version}"))?.map(|at| at.join(BUNDLE_LIBS)))
+    Ok(bundle(&format!("com.android.vndk.v{version}"), stage_vndk)?.map(|at| at.join(BUNDLE_LIBS)))
 }
 
-/// Open the bundle of this name where it lies, and give where it is. A
+/// Mount the named bundle and give its mount point. A
 /// bundle the phone does not carry gives nothing; one already open is left
 /// as it is.
-fn bundle(name: &str) -> Result<Option<PathBuf>> {
+fn bundle(name: &str, stage: bool) -> Result<Option<PathBuf>> {
     let at = Path::new(BUNDLE_MOUNT).join(name);
     if skyward_block::mount::is_mount_point(&at)? {
         return Ok(Some(at));
@@ -174,23 +173,23 @@ fn bundle(name: &str) -> Result<Option<PathBuf>> {
     let Some(file) = BUNDLE_DIRS.iter().map(|d| Path::new(d).join(format!("{name}.apex"))).find(|p| p.is_file()) else {
         return Ok(None);
     };
-    let (offset, length) = image(&file)?;
-    let device = skyward_block::loopdev::attach(&file, offset, length)?;
-    fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
-    skyward_block::mount::mount_ro(&device, &at)?;
-    Ok(Some(at))
-}
-
-/// Where the filesystem lies inside a bundle.
-fn image(file: &Path) -> Result<(u64, u64)> {
-    let f = fs::File::open(file).with_context(|| format!("open {}", file.display()))?;
+    let f = fs::File::open(&file).with_context(|| format!("open {}", file.display()))?;
     let mut bundle = zip::ZipArchive::new(f).with_context(|| format!("read what is in {}", file.display()))?;
     let entry = bundle.by_name(BUNDLE_IMAGE).with_context(|| format!("{} holds no {BUNDLE_IMAGE}", file.display()))?;
-    if entry.compression() != zip::CompressionMethod::Stored {
-        anyhow::bail!("{} keeps its {BUNDLE_IMAGE} packed, which cannot be opened where it lies", file.display());
+    ensure!(entry.compression() == zip::CompressionMethod::Stored, "{} keeps its {BUNDLE_IMAGE} packed", file.display());
+    let length = entry.size();
+    fs::create_dir_all(&at).with_context(|| format!("make {}", at.display()))?;
+    let mount = |device: &Path| skyward_block::mount::mount_ro(device, &at);
+    if stage {
+        skyward_block::loopdev::with_image(entry, length, mount)
+            .with_context(|| format!("mount {BUNDLE_IMAGE} from {} in memory", file.display()))?;
+        let _ = skyward_sys::kmsg(&format!("mounted {name} from memory ({length} bytes)"));
+    } else {
+        let offset = entry.data_start().context("missing APEX payload offset")?;
+        drop(entry);
+        skyward_block::loopdev::with_file(&bundle.into_inner(), offset, length, mount)?;
     }
-    let start = entry.data_start().with_context(|| format!("{BUNDLE_IMAGE} in {} says where it is not", file.display()))?;
-    Ok((start, entry.size()))
+    Ok(Some(at))
 }
 
 /// Tell the phone's service directory of the services in `wanted`, which

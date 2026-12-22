@@ -66,6 +66,7 @@ libraries = ["/mnt/system/system/lib64/libsysutils.so", "/mnt/system/system/lib6
 [[service]]
 path = "/vendor/bin/sh"
 args = ["/vendor/bin/init.kernel.post_boot.sh"]
+optional = true
 libraries = ["/system/lib64", "/vendor/lib64"]
 oneshot = true
 user = "root"
@@ -88,6 +89,7 @@ groups = ["root", "system", "wakelock", "graphics"]
 [wlan]
 modules = ["rfkill", "qca_cld3_peach_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+release = [{ path = "/sys/kernel/cnss/fs_ready", value = "0" }]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
 libraries = ["/system/lib64", "/vendor/lib64"]
@@ -98,13 +100,13 @@ probe = "http://connect.rom.miui.com/generate_204"
 [update]
 server = "https://update.miui.com/updates/miotaV3.php"
 
-# The stock build the recovery is made on: the Chinese system's OS4.0.4.0,
+# The stock build the recovery is made on: the Chinese system's OS4.0.9.0,
 # whose full update package on the phone maker's own download server holds
 # the recovery partition the recovery is built on top of.
 [stock]
-version = "OS4.0.4.0.XPACNXM"
-package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.4.0.XPACNXM/nezha-ota_full-OS4.0.4.0.XPACNXM-user-17.0-4cf5faf3ac.zip"
-recovery = "faa425b10231a0cfe2d74ff34f344f032ee2d891ea5e9420bf4e67cd86d622a7"
+version = "OS4.0.9.0.XPACNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.9.0.XPACNXM/nezha-ota_full-OS4.0.9.0.XPACNXM-user-17.0-6216fd8644.zip"
+recovery = "6a9a7c01c9d159e446d8e5f720aed822bc62c046c032a09a1ff7d3c6b93c0226"
 
 # qcom-hv-haptics. The waveforms the driver keeps play nothing in a
 # recovery, though the driver loads and plays them without complaint, and

@@ -55,6 +55,8 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --workspace
+      - name: Test device profiles and OTA layout
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Lint what runs on the phone
         run: cargo ndk -t arm64-v8a --platform 30 clippy --locked --workspace --all-targets -- -D warnings
 
@@ -122,34 +124,42 @@ jobs:
         run: chmod +x tools/skyward tools/skyward-pack
       - name: Read the stock build the recovery is made on
         id: stock
-        run: tools/skyward-pack stock --config "devices/${{ matrix.device }}.toml" >> "$GITHUB_OUTPUT"
-      - name: Restore the stock recovery
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: /usr/bin/python3 scripts/device_image.py info --device "$DEVICE" >> "$GITHUB_OUTPUT"
+      - name: Install the vendor ramdisk codec
+        if: steps.stock.outputs.partition == 'vendor_boot'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-lz4
+      - name: Restore the stock image
         id: cache
         uses: actions/cache@v6
         with:
-          path: stock/recovery.img
-          key: stock-recovery-${{ steps.stock.outputs.recovery }}
-      # Only what the recovery partition takes is read of the package,
+          path: stock/stock.img
+          key: stock-image-${{ steps.stock.outputs.partition }}-${{ steps.stock.outputs.recovery }}
+      # Only what the selected partition takes is read of the package,
       # which is several gigabytes in all.
-      - name: Take the recovery partition out of the stock package
+      - name: Take the correct partition out of the stock package
         if: steps.cache.outputs.cache-hit != 'true'
-        run: tools/skyward-pack stock --config "devices/${{ matrix.device }}.toml" --out stock/recovery.img
-      - name: Check the stock recovery
+        env:
+          DEVICE: ${{ matrix.device }}
+        run: /usr/bin/python3 scripts/device_image.py fetch --device "$DEVICE"
+      - name: Check the stock image
         env:
           RECOVERY: ${{ steps.stock.outputs.recovery }}
-        run: echo "$RECOVERY  stock/recovery.img" | sha256sum --check
+        run: echo "$RECOVERY  stock/stock.img" | sha256sum --check
       - name: Pack the recovery
         id: pack
         env:
           DEVICE: ${{ matrix.device }}
           STOCK: ${{ steps.stock.outputs.version }}
+          PARTITION: ${{ steps.stock.outputs.partition }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
           name="skyward-$version-$DEVICE-$STOCK"
-          mkdir out
-          tools/skyward-pack recovery --stock stock/recovery.img --binary tools/skyward --system-init tools/system-init \
-            --config "devices/$DEVICE.toml" --font resources/fonts/MiSansVF.ttf --mono resources/fonts/KirkMono-Regular.ttf \
-            --mono-license resources/fonts/KirkMono-OFL.txt --out "out/$name.img"
+          if [ "$PARTITION" = vendor_boot ]; then name="$name-vendor_boot"; fi
+          /usr/bin/python3 scripts/device_image.py pack --device "$DEVICE" --out "out/$name.img"
           echo "name=$name" >> "$GITHUB_OUTPUT"
       # The image is the whole partition, flashed as it is, and most of it
       # is the room the recovery leaves empty; it is handed out zipped.

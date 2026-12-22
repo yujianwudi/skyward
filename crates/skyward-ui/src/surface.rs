@@ -516,6 +516,12 @@ pub mod kms {
 
     impl KmsSurface {
         pub fn open(path: &str) -> Result<Self> {
+            Self::open_for_size(path, None)
+        }
+
+        /// Prefer the built-in panel with the configured native size. Where
+        /// the driver reports no exact match, keep the first connected panel.
+        pub fn open_for_size(path: &str, size: Option<(u32, u32)>) -> Result<Self> {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
@@ -523,8 +529,16 @@ pub mod kms {
             for &h in res.connectors() {
                 let info = card.get_connector(h, true).context("read connector")?;
                 if is_panel(info.interface()) && info.state() == connector::State::Connected {
-                    panel = Some(info);
-                    break;
+                    if size.is_none_or(|wanted| {
+                        info.modes().iter().any(|mode| {
+                            let (w, h) = mode.size();
+                            mode.mode_type().contains(ModeTypeFlags::PREFERRED) && (u32::from(w), u32::from(h)) == wanted
+                        })
+                    }) {
+                        panel = Some(info);
+                        break;
+                    }
+                    panel.get_or_insert(info);
                 }
             }
             let conn = panel.ok_or_else(|| anyhow!("no connected built-in panel"))?;
@@ -554,10 +568,21 @@ pub mod kms {
             let crtc = match current {
                 Some(c) => c,
                 None => {
+                    // A second built-in panel may still show the boot logo.
+                    // Do not repurpose a CRTC while it drives that connector.
+                    let mut busy = Vec::new();
+                    for &h in res.connectors().iter().filter(|&&c| c != conn.handle()) {
+                        if let Ok(props) = Props::read(&card, h)
+                            && let Ok(id) = props.value("CRTC_ID")
+                            && id != 0
+                        {
+                            busy.push(id);
+                        }
+                    }
                     let mut found = None;
                     for &e in conn.encoders() {
                         let enc = card.get_encoder(e).context("read encoder")?;
-                        if let Some(&c) = res.filter_crtcs(enc.possible_crtcs()).first() {
+                        if let Some(c) = res.filter_crtcs(enc.possible_crtcs()).into_iter().find(|c| !busy.contains(&u64::from(u32::from(*c)))) {
                             found = Some(c);
                             break;
                         }
@@ -599,7 +624,10 @@ pub mod kms {
                 if on_crtc {
                     attached.push(p);
                 }
-                if props.value("type")? == PlaneType::Primary as u64 && res.filter_crtcs(info.possible_crtcs()).contains(&crtc) {
+                if (on_crtc || info.crtc().is_none())
+                    && props.value("type")? == PlaneType::Primary as u64
+                    && res.filter_crtcs(info.possible_crtcs()).contains(&crtc)
+                {
                     candidates.push((p, info.formats().to_vec(), props, on_crtc));
                 }
             }
@@ -781,9 +809,15 @@ pub mod kms {
             self.settle()?;
             let mut req = atomic::AtomicModeReq::new();
             req.add_property(self.conn, id, property::Value::UnsignedRange(rest));
-            self.card.atomic_commit(AtomicCommitFlags::empty(), req).context("rest the panel")?;
-            self.power = Power::Resting;
-            Ok(())
+            match self.card.atomic_commit(AtomicCommitFlags::empty(), req) {
+                Ok(()) => {
+                    self.power = Power::Resting;
+                    Ok(())
+                }
+                // A driver that will not rest the panel is asked to turn it
+                // off instead: resting only makes the way back on shorter.
+                Err(_) => self.turn_off(),
+            }
         }
 
         /// Turn the display off: the panel and the display processor feeding

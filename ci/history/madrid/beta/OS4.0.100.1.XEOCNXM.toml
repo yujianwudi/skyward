@@ -1,0 +1,13 @@
+name = "小米 18 Pro Max"
+partition = "vendor_boot"
+mib = 128
+track = "beta"
+incremental = "17OS4.1.261212.180001712.QCPECN.S"
+version = "OS4.0.100.1.XEOCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.100.1.XEOCNXM/madrid-ota_full-OS4.0.100.1.XEOCNXM-user-17.0-3b22d6196e.zip"
+sha256 = "e2220f2582f955d43c00599bcd00ab358c56ba6e087a4a699836b7f9ce49aa50"
+ota_size = 12576783781
+payload_offset = 5184
+payload_size = 12576774924
+metadata_size = 449099
+metadata_sha256 = "d04ccaba2b9ee37e3d07861c93e855e9e0496df8ed909f1398990fe72b01ec06"

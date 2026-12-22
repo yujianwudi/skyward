@@ -120,10 +120,29 @@ fn drive(driver: &Driver, modules: &[PathBuf]) -> Result<()> {
 /// own services have registered and before the weaver that reaches its
 /// secure element through it starts. Each program names every folder its
 /// libraries are looked for in.
-pub fn start(steps: &[Step], modules: &[PathBuf]) -> Result<()> {
+pub fn start(steps: &[Step], modules: &[PathBuf], cfg: &skyward_config::DeviceConfig) -> Result<()> {
+    let stock_suspend = cfg.services.iter().any(|s| s.ready_service.as_deref() == Some(crate::suspend::SERVICE));
     for step in steps {
         match step {
-            Step::Start(program) => crate::services::start(std::slice::from_ref(program.as_ref()), None)?,
+            Step::Start(program) => {
+                // A failed wake-lock service must never prevent KeyMint,
+                // Gatekeeper or boot control from starting. Do not start a
+                // Weaver that would block forever waiting for that service.
+                if program.service.ready_service.as_deref() == Some(skyward_crypto::weaver::SERVICE) {
+                    let wake = if cfg.device.serve_wake_locks {
+                        crate::suspend::start()
+                    } else if stock_suspend && !crate::services::registered(crate::suspend::SERVICE) {
+                        Err(anyhow::anyhow!("stock wake-lock service is not registered"))
+                    } else {
+                        Ok(())
+                    };
+                    if let Err(e) = wake {
+                        crate::startup::warn("Weaver / SystemSuspend", &e);
+                        continue;
+                    }
+                }
+                crate::services::start(std::slice::from_ref(program.as_ref()), None)?;
+            }
             Step::Drive(driver) => drive(driver, modules)?,
             Step::ServeElements => {
                 let readers = skyward_omapi::start()?;

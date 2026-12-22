@@ -1,0 +1,108 @@
+# Xiaomi 18 Pro, China, Android 17. Offline bring-up, awaiting hardware tests.
+# No standalone recovery: use only this model's pinned vendor_boot for the selected track and version in ci/.
+[device]
+codename = "hongkong"
+brand = "Xiaomi"
+model = "Xiaomi 18 Pro"
+ab = true
+soc = { hans = "SM8950", hant = "SM8950", en = "SM8950" }
+os_version_prop = "ro.mi.os.version.incremental"
+
+# Stock odm/etc/build.prop: persist.sys.miui_resolution
+[display]
+width = 1120
+height = 2436
+density = 480
+
+# Dual digitizers. Bind the primary Xiaomi input by name, never event order.
+# Verify the numeric suffix on hardware (the driver uses Xiaomi_Touch_Input_%d).
+[touch]
+input_name = "Xiaomi_Touch_Input_0"
+
+[modules]
+sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
+# GT9926 (front) and GT9615 (rear), in stock modules.load order.
+# The built-in NXP Weaver plan loads nxp-nci and applies the /dev/nq-nci
+# rule before starting the secure element HAL.
+load = ["xiaomi_touch", "goodix_core_9926", "goodix_core"]
+
+[firmware]
+partition = "modem"
+
+[partitions]
+mounted = ["persist"]
+
+[avb]
+writable = false
+verification = false
+
+# /vendor/etc/init/hw/init.qti.kernel.rc: kernel-post-boot.
+[[service]]
+path = "/vendor/bin/sh"
+args = ["/vendor/bin/init.kernel.post_boot.sh"]
+optional = true
+libraries = ["/system/lib64", "/vendor/lib64"]
+oneshot = true
+user = "root"
+groups = ["root", "system", "wakelock", "graphics"]
+
+# Use the stock ODM touch reporter with its stock HAL and algorithm.
+# Do not wait on optional diagnostic nodes or enable raw mode by hand.
+[[service]]
+path = "/odm/bin/touch_report_debug"
+optional = true
+libraries = ["/odm/lib64", "/vendor/lib64", "/mnt/system/system/lib64", "/mnt/system_ext/lib64", "/system/lib64"]
+user = "root"
+groups = ["root", "system", "input", "uhid"]
+
+# NXP Weaver may take a wake lock in getConfig. Start the installed
+# system_suspend with the identity in its own init script before Weaver.
+[[service]]
+path = "/mnt/system/system/bin/hw/android.system.suspend-service"
+libraries = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64"]
+user = "system"
+groups = ["system", "wakelock"]
+capabilities = ["BLOCK_SUSPEND"]
+ready_service = "android.system.suspend.ISystemSuspend/default"
+# Keep the stock service. If absent, skip only its dependent Weaver step.
+optional = true
+
+# Android's init gives these nodes to system. The native suspend service
+# holds wake locks itself; do not require legacy kernel wake_lock nodes.
+[[owners]]
+optional = true
+user = "system"
+group = "system"
+mode = 0o660
+paths = ["/sys/power/state"]
+
+[[owners]]
+optional = true
+user = "system"
+group = "system"
+mode = 0o644
+paths = ["/sys/power/wakeup_count"]
+
+# ro.hardware.wlan.chip and /vendor/etc/wifi/fig_v2 on this build.
+[wlan]
+modules = ["qca_cld3_fig_v2"]
+writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+firmware = [
+    { name = "wlan/qca_cld/fig_v2/WCNSS_qcom_cfg.ini", path = "/vendor/etc/wifi/fig_v2/WCNSS_qcom_cfg.ini" },
+]
+interface = "wlan0"
+supplicant = "/vendor/bin/hw/wpa_supplicant"
+libraries = ["/system/lib64", "/vendor/lib64"]
+service = "android.hardware.wifi.supplicant.ISupplicant/default"
+probe = "http://connect.rom.miui.com/generate_204"
+
+# DTBO enables qcom,hv-haptics; the stock recovery loads qcom-hv-haptics.
+# Read the actual LRA resonance from the driver, not a fixed period. Start
+# conservatively; the UI continues without vibration if the node is absent.
+[haptics]
+resonance = "/sys/class/qcom-haptics/lra_frequency_hz"
+strength = { lightest = 0.20, strongest = 0.50 }
+
+# Xiaomi's full-package query only. No standalone recovery partition.
+[update]
+server = "https://update.miui.com/updates/miotaV3.php"

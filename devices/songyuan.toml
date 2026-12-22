@@ -16,7 +16,18 @@ density = 480
 sources = ["vendor_boot", "vendor_dlkm", "vendor", "system_dlkm"]
 # The touchscreen: FocalTech's, over SPI behind Xiaomi's touch layer, the
 # one touch driver the phone's own modules.load lists.
-load = ["focaltech_touch_3685g_1"]
+# The stock boot list brings up both halves of the ST54L before the
+# secure element HAL probes for its chip. Without the GPIO node the HAL
+# misses eSE1's startup deadline and the Thales Weaver never starts.
+load = ["focaltech_touch_3685g_1", "stm_st54se_gpio", "stm_nfc_i2c"]
+
+# The initial ueventd pass precedes module loading. Wait for the new node
+# and apply /vendor/etc/ueventd.rc's rule before starting the HAL as system.
+[[owners]]
+user = "system"
+group = "system"
+mode = 0o660
+paths = ["/dev/st54spi_gpio"]
 
 # As on the 17 Ultra, the controller comes back from its reset sending raw
 # frames for /odm/lib64/libtouchreport.so, which a recovery runs none of;
@@ -52,6 +63,7 @@ libraries = ["/mnt/system/system/lib64/libsysutils.so", "/mnt/system/system/lib6
 [[service]]
 path = "/vendor/bin/sh"
 args = ["/vendor/bin/init.kernel.post_boot.sh"]
+optional = true
 libraries = ["/system/lib64", "/vendor/lib64"]
 oneshot = true
 user = "root"
@@ -63,6 +75,7 @@ groups = ["root", "system", "wakelock", "graphics"]
 [wlan]
 modules = ["rfkill", "qca_cld3_peach_v2"]
 writes = [{ path = "/sys/kernel/cnss/fs_ready", value = "1" }]
+release = [{ path = "/sys/kernel/cnss/fs_ready", value = "0" }]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
 libraries = ["/system/lib64", "/vendor/lib64"]
@@ -73,13 +86,13 @@ probe = "http://connect.rom.miui.com/generate_204"
 [update]
 server = "https://update.miui.com/updates/miotaV3.php"
 
-# The stock build the recovery is made on: the Chinese system's OS4.0.4.0,
+# The stock build the recovery is made on: the Chinese system's OS4.0.9.0,
 # whose full update package on the phone maker's own download server holds
 # the recovery partition the recovery is built on top of.
 [stock]
-version = "OS4.0.4.0.XGNCNXM"
-package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS4.0.4.0.XGNCNXM/songyuan-ota_full-OS4.0.4.0.XGNCNXM-user-17.0-25df7572bd.zip"
-recovery = "de8fcb7522ab6fd8b366b8bd6f0f2f5150d969a4c4d5ce04c61d1f87f6a2353d"
+version = "OS4.0.9.0.XGNCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.9.0.XGNCNXM/songyuan-ota_full-OS4.0.9.0.XGNCNXM-user-17.0-297fd10336.zip"
+recovery = "e3afbd5b61590bcab7c95e2d8745bd157ae134004e7f0f82685712226600208f"
 
 # qcom-hv-haptics (qcom,hv-haptics in its dtbo), with the click made from
 # samples at the motor's resonant frequency as on the 17 Ultra. The

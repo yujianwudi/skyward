@@ -1,0 +1,56 @@
+# Beta 底包。未收录的机型不回退到正式版。
+# 维护说明见 BUILDS.md。原厂 incremental 是构建分支证据，不是公开发布承诺。
+[madrid]
+name = "小米 18 Pro Max"
+partition = "vendor_boot"
+mib = 128
+track = "beta"
+incremental = "17OS4.1.261218.235335396.QCPECN.S"
+version = "OS4.0.100.2.XEOCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.100.2.XEOCNXM/madrid-ota_full-OS4.0.100.2.XEOCNXM-user-17.0-8b2165ae5e.zip"
+sha256 = "69a1caec27db235fccfc05590ebce5115579feda052a5566044a10c4eb3ed37e"
+ota_size = 12578601948
+payload_offset = 5184
+payload_size = 12578593091
+metadata_size = 449220
+metadata_sha256 = "7fc22a7ac03219dd0b52da8aea6848369544f15ef04ecc8bebfbc62f3807cbee"
+
+[hongkong]
+name = "小米 18 Pro"
+partition = "vendor_boot"
+mib = 128
+track = "beta"
+incremental = "17OS4.1.261219.005835417.QCPECN.S"
+version = "OS4.0.100.2.XFRCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.100.2.XFRCNXM/hongkong-ota_full-OS4.0.100.2.XFRCNXM-user-17.0-1e42a381d1.zip"
+sha256 = "4f0bfc0c34b1c87338f9e7846449e501c84494153b322d853083c786dc7f33a6"
+ota_size = 12463538357
+payload_offset = 5232
+payload_size = 12463529452
+metadata_size = 443134
+metadata_sha256 = "a3761d5b22955d076030f2079acd9943ad5df6d3364e94a4e17872ead89fd825"
+
+[venice]
+name = "小米 18"
+partition = "vendor_boot"
+mib = 128
+track = "beta"
+incremental = "17OS4.1.261212.180001712.QCPECN.S"
+version = "OS4.0.100.1.XEQCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.100.1.XEQCNXM/venice-ota_full-OS4.0.100.1.XEQCNXM-user-17.0-c454092396.zip"
+sha256 = "40fbe79169b73f8369767ea7fe5e2ddeff8726ba7ff5e0f1601f26320ed5f220"
+ota_size = 11775225968
+payload_offset = 5184
+payload_size = 11775217111
+metadata_size = 423215
+metadata_sha256 = "100c0b5ef67758d495bfeca23ba6e7af6f818f01dd00b22768e5aaf4f08b482a"
+
+[songyuan]
+name = "REDMI K100 Pro Max"
+partition = "recovery"
+mib = 100
+track = "beta"
+incremental = "17OS4.1.261212.180001712.QCPECN.S"
+version = "OS4.0.100.1.XGNCNXM"
+package = "https://cdnorg.d.miui.com/OS4.0.100.1.XGNCNXM/songyuan-ota_full-OS4.0.100.1.XGNCNXM-user-17.0-e8e2878a77.zip"
+sha256 = "420488975dc1bae99ef32b83b774fbcce1c09ec6c4290839637853d2247761bd"

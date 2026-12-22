@@ -1,16 +1,16 @@
 use anyhow::{anyhow, Context, Result};
 use evdev::raw_stream::RawDevice;
 use evdev::{AbsoluteAxisCode, EventSummary, InputEvent, KeyCode, PropType, SynchronizationCode};
-use skyward_config::Write;
+use skyward_config::{Touch as TouchConfig, Write};
 use skyward_sys::sleep::Wakeful;
 use skyward_ui::app::{Key, Touch};
 use skyward_ui::slots::Slots;
-use std::collections::HashSet;
 use std::ffi::CString;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 pub enum Event {
     /// A touch and when the panel reported it, on [`monotonic_ms`]'s clock.
@@ -110,7 +110,10 @@ impl Panel {
         // so a touch landing where the last one lifted carries no position;
         // start from what the panel holds now.
         panel.resync().context("read the touch state")?;
-        eprintln!("touch {:?}: x {:?} y {:?}, {slots} slots, slot 0 at {:?}", panel.dev.name().unwrap_or("?"), x_range, y_range, panel.slots.at(0));
+        let _ = skyward_sys::kmsg(&format!(
+            "bound touch panel {} ({}), axes {x_range:?} x {y_range:?}, {slots} slots",
+            panel.path.display(), panel.dev.name().unwrap_or("?")
+        ));
         Ok(panel)
     }
 
@@ -158,6 +161,26 @@ impl Panel {
     }
 }
 
+/// Some controllers reset their switches while the panel wakes. An unreadable
+/// switch is write-only; do not wait for it to echo the setting.
+fn arm(writes: &[Write]) -> Result<()> {
+    for w in writes {
+        for attempt in 0..3 {
+            fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
+            let Ok(held) = fs::read_to_string(&w.path) else { break };
+            if held.trim() == w.value.trim() {
+                break;
+            }
+            if attempt == 2 {
+                let _ = skyward_sys::kmsg(&format!("touchscreen did not keep {} at {}", w.value, w.path));
+            } else {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The touchscreen and the hardware buttons. /dev/input is watched, so a
 /// device that shows up later, such as a touch panel whose driver module
 /// loads after the UI starts, is picked up when it appears.
@@ -168,15 +191,15 @@ pub struct Inputs {
     wakeful: Wakeful,
     panel: Option<Panel>,
     buttons: Vec<(PathBuf, RawDevice)>,
-    seen: HashSet<PathBuf>,
-    /// What the touchscreen is told each time its panel is taken in.
-    touch_writes: Vec<Write>,
+    touch: TouchConfig,
+    refresh: crate::input_refresh::Refresh,
+    rearm_at: Option<Instant>,
     w: f32,
     h: f32,
 }
 
 impl Inputs {
-    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>) -> Result<Self> {
+    pub fn open(w: u32, h: u32, touch: &TouchConfig) -> Result<Self> {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("create inotify instance");
@@ -185,7 +208,7 @@ impl Inputs {
         let dir = CString::new("/dev/input")?;
         // IN_ATTRIB too: ueventd sets a node's owner and mode right after
         // creating it, and the node may only open once that is done.
-        if unsafe { libc::inotify_add_watch(fd, dir.as_ptr(), libc::IN_CREATE | libc::IN_ATTRIB) } < 0 {
+        if unsafe { libc::inotify_add_watch(fd, dir.as_ptr(), libc::IN_CREATE | libc::IN_ATTRIB | libc::IN_DELETE) } < 0 {
             return Err(io::Error::last_os_error()).context("watch /dev/input");
         }
         let wakeful = Wakeful::new()?;
@@ -195,25 +218,28 @@ impl Inputs {
             wakeful,
             panel: None,
             buttons: Vec::new(),
-            seen: HashSet::new(),
-            touch_writes,
+            touch: touch.clone(),
+            refresh: Default::default(),
+            rearm_at: None,
             w: w as f32,
             h: h as f32,
         };
         inputs.scan()?;
         if inputs.panel.is_none() {
-            eprintln!("no touch panel yet; waiting for one to appear under /dev/input");
+            let _ = skyward_sys::kmsg(&format!(
+                "waiting for touch panel {} under /dev/input",
+                touch.input_name.as_deref().unwrap_or("(automatic)")
+            ));
         }
         Ok(inputs)
     }
 
-    /// Take in the devices under /dev/input not seen before: the first
-    /// direct multitouch device as the panel, and every device with a
-    /// power, volume or back key as buttons. A panel taken in is told what
-    /// the device description writes to the touchscreen.
+    /// Only descriptors actually in use own an event number. A replacement
+    /// can appear before the old descriptor reports ENODEV, even at a path
+    /// previously used by a device we ignored.
     fn scan(&mut self) -> Result<()> {
         for (path, dev) in evdev::raw_stream::enumerate() {
-            if !self.seen.insert(path.clone()) {
+            if self.panel.as_ref().is_some_and(|p| p.path == path) || self.buttons.iter().any(|(p, _)| p == &path) {
                 continue;
             }
             let direct = dev.properties().contains(PropType::DIRECT);
@@ -221,14 +247,19 @@ impl Inputs {
                 .supported_absolute_axes()
                 .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X) && a.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y));
             let keys = dev.supported_keys().is_some_and(|k| KEYS.iter().any(|c| k.contains(*c)));
-            eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
-            if direct && mt && self.panel.is_none() {
-                self.wakeful.add(dev.as_raw_fd())?;
-                self.panel = Some(Panel::new(path, dev)?);
-                for w in &self.touch_writes {
-                    fs::write(&w.path, &w.value).with_context(|| format!("write {} to {}", w.value, w.path))?;
-                    skyward_sys::kmsg(&format!("wrote {} to {} for the touchscreen", w.value, w.path))?;
+            if direct && mt {
+                // Both digitizers on madrid and hongkong are DIRECT. Do not
+                // take the rear one as either the touchscreen or buttons.
+                if self.panel.is_some() || !self.touch.accepts_panel(dev.name(), direct, mt) {
+                    continue;
                 }
+                let panel = match Panel::new(path, dev) {
+                    Err(e) if e.downcast_ref::<io::Error>().is_some_and(gone) => continue,
+                    other => other?,
+                };
+                self.wakeful.add(panel.dev.as_raw_fd())?;
+                self.panel = Some(panel);
+                arm(&self.touch.writes)?;
             } else if keys {
                 set_nonblocking(dev.as_raw_fd()).context("make buttons non-blocking")?;
                 self.wakeful.add(dev.as_raw_fd())?;
@@ -262,6 +293,18 @@ impl Inputs {
         self.panel.is_some()
     }
 
+    /// A driver can restore its defaults after the display is already on.
+    /// Repeat the writes on a later turn without holding up input or leaving
+    /// a background writer behind when a panel goes away.
+    pub fn rearm(&mut self) {
+        if self.panel.is_some() && !self.touch.writes.is_empty() {
+            self.rearm_at = Some(Instant::now() + Duration::from_millis(250));
+            if let Err(e) = arm(&self.touch.writes) {
+                let _ = skyward_sys::kmsg(&format!("touchscreen wake settings: {e:#}"));
+            }
+        }
+    }
+
     /// Readable while a device has something queued, or /dev/input changed.
     pub fn fd(&self) -> RawFd {
         self.wakeful.fd()
@@ -269,22 +312,24 @@ impl Inputs {
 
     /// Everything the devices have queued, as touches and key presses.
     pub fn read(&mut self) -> Result<Vec<Event>> {
-        if self.changed()? {
-            self.scan()?;
-        }
+        // Drain the old descriptors before scanning for reused event numbers.
+        let notified = self.changed()?;
+        let mut lost = false;
         let mut out = Vec::new();
         if let Some(panel) = &mut self.panel {
-            match panel.read(self.w, self.h, &mut out) {
-                Ok(()) => {}
-                Err(e) if gone(&e) => {
-                    eprintln!("input {}: removed", panel.path.display());
-                    // The fingers it followed lift with it.
-                    let at = monotonic_ms();
-                    out.extend(panel.slots.lift_all().into_iter().map(|touch| Event::Touch(touch, at)));
-                    self.seen.remove(&panel.path);
-                    self.panel = None;
-                }
+            let removed = match panel.read(self.w, self.h, &mut out) {
+                Ok(()) => notified && !panel.path.exists(),
+                Err(e) if gone(&e) => true,
                 Err(e) => return Err(e).context("read touch events"),
+            };
+            if removed {
+                eprintln!("input {}: removed", panel.path.display());
+                // The fingers it followed lift with it.
+                let at = monotonic_ms();
+                out.extend(panel.slots.lift_all().into_iter().map(|touch| Event::Touch(touch, at)));
+                self.panel = None;
+                self.rearm_at = None;
+                lost = true;
             }
         }
         let mut removed = Vec::new();
@@ -310,8 +355,19 @@ impl Inputs {
             }
         }
         for i in removed.into_iter().rev() {
-            let (path, _) = self.buttons.remove(i);
-            self.seen.remove(&path);
+            self.buttons.remove(i);
+            lost = true;
+        }
+        let now = Instant::now();
+        let missing = self.panel.is_none() || self.buttons.is_empty();
+        if self.refresh.due(now, notified, lost, missing) {
+            self.scan()?;
+        }
+        if self.rearm_at.is_some_and(|at| now >= at) {
+            self.rearm_at = None;
+            if let Err(e) = arm(&self.touch.writes) {
+                let _ = skyward_sys::kmsg(&format!("touchscreen wake settings: {e:#}"));
+            }
         }
         Ok(out)
     }

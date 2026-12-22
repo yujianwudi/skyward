@@ -96,7 +96,7 @@ pub struct DeviceConfig {
 /// of, and that partition as it should come out of the package.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Stock {
-    /// The build's version, such as OS4.0.4.0.XPACNXM.
+    /// The build's version, such as OS4.0.9.0.XPACNXM.
     pub version: String,
     /// Where the package is downloaded from, over HTTPS.
     pub package: String,
@@ -109,6 +109,9 @@ pub struct Stock {
 /// wpa_supplicant, which joins networks.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Wlan {
+    /// Driver settings to restore when the radio is put away.
+    #[serde(default)]
+    pub release: Vec<Write>,
     /// The driver's kernel modules; what they depend on loads first.
     pub modules: Vec<String>,
     /// What is written once they are in, each value to its file, such as
@@ -275,6 +278,9 @@ pub struct Libraries {
 /// and the kernel's switches that the phone's own programs open.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Owners {
+    /// Some panel diagnostic nodes exist only on particular driver builds.
+    #[serde(default)]
+    pub optional: bool,
     pub user: String,
     pub group: String,
     /// The mode init's chmod lines give them, written as an octal number.
@@ -293,6 +299,12 @@ pub struct Names {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Device {
+    /// Supply wake locks to a vendor HAL that needs them in recovery.
+    #[serde(default)]
+    pub serve_wake_locks: bool,
+    /// Copy the VNDK payload to RAM on phones where the loop would pin system_ext.
+    #[serde(default)]
+    pub stage_vndk: bool,
     pub codename: String,
     #[serde(default)]
     pub brand: String,
@@ -347,11 +359,22 @@ impl Default for Modules {
 /// something before a recovery can read touches from it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 pub struct Touch {
+    /// Exact name of the main touch panel, independent of event ordering.
+    #[serde(default)]
+    pub input_name: Option<String>,
     /// What is written once the touchscreen's input device has appeared,
     /// each value to its file: the driver makes that device as the last
     /// step of starting the controller.
     #[serde(default)]
     pub writes: Vec<Write>,
+}
+
+impl Touch {
+    /// With a preferred name, wait for that panel even if a different
+    /// direct multitouch device is the only one registered at first.
+    pub fn accepts_panel(&self, name: Option<&str>, direct: bool, multitouch: bool) -> bool {
+        direct && multitouch && self.input_name.as_deref().is_none_or(|wanted| Some(wanted) == name)
+    }
 }
 
 /// Partitions as the phone itself mounts them.
@@ -369,6 +392,9 @@ pub struct Partitions {
 /// to the host.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct Service {
+    /// A vendor tuning or diagnostic service that is not a boot prerequisite.
+    #[serde(default)]
+    pub optional: bool,
     pub path: String,
     /// What the program is given after its own path, as init gives a
     /// service the words after its path.
@@ -548,6 +574,9 @@ impl DeviceConfig {
             let name = &firmware.partition;
             ensure!(!name.is_empty() && !name.contains('/'), "[firmware] partition: {name} is not a partition's name");
         }
+        if let Some(name) = &cfg.touch.input_name {
+            ensure!(!name.trim().is_empty(), "[touch] input_name cannot be blank");
+        }
         for name in &cfg.partitions.mounted {
             ensure!(!name.is_empty() && !name.contains('/'), "[partitions] mounted: {name} is not a partition's name");
         }
@@ -624,6 +653,11 @@ impl DeviceConfig {
         }
         if let Some(wlan) = &cfg.wlan {
             ensure!(wlan.probe.starts_with("http://"), "[wlan] probe: {} is not a plain HTTP address", wlan.probe);
+            for entry in &wlan.release {
+                let path = Path::new(&entry.path);
+                ensure!(path.starts_with("/sys") && path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_))),
+                    "[wlan] release: expected a sysfs path");
+            }
             for file in &wlan.firmware {
                 let name = Path::new(&file.name);
                 let plain = name.components().all(|c| matches!(c, std::path::Component::Normal(_)));
@@ -649,6 +683,84 @@ impl DeviceConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn madrid_uses_the_vendor_boot_builder_and_the_panel_drivers_from_vendor_dlkm() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/madrid.toml")).unwrap();
+        assert_eq!(cfg.device.codename, "madrid");
+        assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (1208, 2624, 480));
+        assert!(cfg.stock.is_none(), "no standalone recovery in the madrid OTA");
+        assert_eq!(cfg.modules.load, ["xiaomi_touch", "goodix_core_9926", "goodix_core"]);
+        assert_eq!(cfg.wlan.as_ref().unwrap().modules, ["qca_cld3_fig_v2"]);
+        assert!(!cfg.owners[0].optional && cfg.owners[1].optional);
+        assert!(cfg.services.iter().any(|entry| entry.path == "/odm/bin/touch_report_debug"));
+    }
+
+    #[test]
+    fn xiaomi_18_and_pro_have_distinct_stock_peripherals_and_no_recovery_partition() {
+        let base = DeviceConfig::parse(include_str!("../../../devices/venice.toml")).unwrap();
+        let pro = DeviceConfig::parse(include_str!("../../../devices/hongkong.toml")).unwrap();
+        for cfg in [&base, &pro] {
+            assert_eq!((cfg.display.width, cfg.display.height, cfg.display.density), (1120, 2436, 480));
+            assert!(cfg.stock.is_none());
+            assert!(cfg.services.iter().any(|s| s.path == "/odm/bin/touch_report_debug"));
+            assert_eq!(cfg.wlan.as_ref().unwrap().modules, ["qca_cld3_fig_v2"]);
+            assert_eq!(cfg.haptics.as_ref().unwrap().resonance, "/sys/class/qcom-haptics/lra_frequency_hz");
+        }
+        assert_eq!(base.modules.load, ["stm_st54se_gpio", "stm_nfc_i2c", "xiaomi_touch", "goodix_core_9926"]);
+        assert!(base.owners.iter().any(|o| o.paths == ["/dev/st54spi_gpio"] && o.user == "system" && o.mode == 0o660));
+        assert_eq!(pro.modules.load, ["xiaomi_touch", "goodix_core_9926", "goodix_core"]);
+        assert!(pro.touch.accepts_panel(Some("Xiaomi_Touch_Input_0"), true, true));
+        assert!(!pro.touch.accepts_panel(Some("Xiaomi_Touch_Input_1"), true, true));
+        assert!(pro.services.iter().any(|s| s.ready_service.as_deref() == Some("android.system.suspend.ISystemSuspend/default")));
+    }
+
+    #[test]
+    fn tuning_and_panel_helpers_do_not_block_independent_services() {
+        for name in ["madrid", "hongkong", "venice", "houji", "songyuan", "nezha"] {
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../devices");
+            let cfg = DeviceConfig::load(dir.join(format!("{name}.toml"))).unwrap();
+            let post = cfg.services.iter().find(|s| s.args == ["/vendor/bin/init.kernel.post_boot.sh"]).unwrap();
+            assert!(post.oneshot && post.optional);
+            assert!(cfg.services.iter().filter(|s| s.path.ends_with("touch_report_debug")).all(|s| s.optional));
+            if name == "hongkong" {
+                assert!(!cfg.device.serve_wake_locks);
+                assert!(cfg.services.iter().any(|s| s.path.ends_with("suspend-service") && s.optional));
+            }
+        }
+    }
+
+    #[test]
+    fn madrid_waits_for_the_main_digitizer_even_when_the_rear_one_comes_first() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/madrid.toml")).unwrap();
+        let main = "Xiaomi_Touch_Input_0";
+        let rear = "Xiaomi_Touch_Input_1";
+        for names in [[rear, main], [main, rear]] {
+            let chosen = names.into_iter().find(|&name| cfg.touch.accepts_panel(Some(name), true, true));
+            assert_eq!(chosen, Some(main));
+        }
+        assert!(!cfg.touch.accepts_panel(Some(rear), true, true));
+        assert!(!cfg.touch.accepts_panel(None, true, true));
+        assert!(!cfg.touch.accepts_panel(Some(main), true, false));
+        assert!(!cfg.touch.accepts_panel(Some(main), false, true));
+        assert!(Touch::default().accepts_panel(None, true, true));
+        assert!(Touch::default().accepts_panel(Some("other"), true, true));
+    }
+
+    #[test]
+    fn optional_hardware_is_enabled_only_by_the_device_profile() {
+        let cfg = DeviceConfig::parse(include_str!("../../../devices/houji.toml")).unwrap();
+        assert!(cfg.device.serve_wake_locks && cfg.device.stage_vndk);
+        assert_eq!(cfg.wlan.unwrap().release, [Write { path: "/sys/kernel/cnss/fs_ready".into(), value: "0".into() }]);
+        let k100 = DeviceConfig::parse(include_str!("../../../devices/songyuan.toml")).unwrap();
+        assert!(k100.modules.load.iter().any(|n| n == "stm_st54se_gpio"));
+        assert!(k100.modules.load.iter().any(|n| n == "stm_nfc_i2c"));
+        assert!(k100.owners.iter().any(|o| o.paths == ["/dev/st54spi_gpio"] && !o.optional));
+        let ordinary = DeviceConfig::parse(include_str!("../../../devices/ishtar.toml")).unwrap();
+        assert!(!ordinary.device.serve_wake_locks && !ordinary.device.stage_vndk);
+        assert!(ordinary.wlan.unwrap().release.is_empty());
+        assert!(DeviceConfig::parse("[device]\ncodename='test'\n[touch]\ninput_name='  '").is_err());
+    }
 
     #[test]
     fn the_commands_sit_beside_the_recovery_service_binary() {
@@ -752,7 +864,7 @@ mod tests {
     fn files_handed_over_name_their_accounts_a_mode_and_absolute_paths() {
         let with = |body: &str| DeviceConfig::parse(&format!("[device]\ncodename = \"x\"\n[[owners]]\n{body}\n"));
         let ok = with("user = \"system\"\ngroup = \"system\"\nmode = 0o664\npaths = [\"/dev/xiaomi-touch\"]").unwrap();
-        assert_eq!(ok.owners, [Owners { user: "system".into(), group: "system".into(), mode: 0o664, paths: vec!["/dev/xiaomi-touch".into()] }]);
+        assert_eq!(ok.owners, [Owners { optional: false, user: "system".into(), group: "system".into(), mode: 0o664, paths: vec!["/dev/xiaomi-touch".into()] }]);
         assert!(with("user = \"system\"\ngroup = \"system\"\nmode = 0o664\npaths = []").is_err(), "no file");
         assert!(with("user = \"sys tem\"\ngroup = \"system\"\nmode = 0o664\npaths = [\"/dev/a\"]").is_err());
         assert!(with("user = \"system\"\ngroup = \"system\"\nmode = 0o17777\npaths = [\"/dev/a\"]").is_err(), "not a file's mode");
@@ -854,13 +966,13 @@ mod tests {
     #[test]
     fn each_phone_names_the_stock_build_its_recovery_is_made_on() {
         for (text, version) in [
-            (include_str!("../../../devices/nezha.toml"), "OS4.0.4.0.XPACNXM"),
+            (include_str!("../../../devices/nezha.toml"), "OS4.0.9.0.XPACNXM"),
             (include_str!("../../../devices/ishtar.toml"), "OS3.0.308.0.WMACNXM"),
             (include_str!("../../../devices/pudding.toml"), "OS4.0.4.0.XPCCNXM"),
             (include_str!("../../../devices/pandora.toml"), "OS4.0.4.0.XBLCNXM"),
             (include_str!("../../../devices/popsicle.toml"), "OS4.0.4.0.XPBCNXM"),
             (include_str!("../../../devices/myron.toml"), "OS4.0.4.0.XPMCNXM"),
-            (include_str!("../../../devices/songyuan.toml"), "OS4.0.4.0.XGNCNXM"),
+            (include_str!("../../../devices/songyuan.toml"), "OS4.0.9.0.XGNCNXM"),
             (include_str!("../../../devices/athens.toml"), "OS4.0.4.0.XPICNXM"),
             (include_str!("../../../devices/fuxi.toml"), "OS3.0.309.0.WMCCNXM"),
             (include_str!("../../../devices/nuwa.toml"), "OS3.0.312.0.WMBCNXM"),
