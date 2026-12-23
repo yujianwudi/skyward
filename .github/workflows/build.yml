@@ -2,7 +2,7 @@ name: 构建 Skyward Recovery
 run-name: >-
   Skyward · ${{
     github.event_name == 'workflow_dispatch' && format('{0} · {1}', inputs.device, inputs.track)
-    || github.ref_type == 'tag' && github.ref_name
+    || github.ref_type == 'tag' && format('发行草稿 · {0}', github.ref_name)
     || '六款机型 · 正式版 + Beta'
   }} · #${{ github.run_number }}
 
@@ -80,7 +80,7 @@ jobs:
           TRACK: ${{ inputs.track || '全部渠道' }}
           TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          matrix=$(python3 scripts/ci_matrix.py --device "$DEVICE" --track "$TRACK" --tag "$TAG")
+          matrix=$(python3 scripts/ci_matrix.py --device "$DEVICE" --track "$TRACK" --tag "$TAG" --commit "$GITHUB_SHA")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   check:
@@ -147,7 +147,7 @@ jobs:
       PARTITION: ${{ matrix.partition }}
       STOCK: ${{ matrix.version }}
       DIGEST: ${{ matrix.digest }}
-      MODEL: ${{ matrix.model }}
+      NAME: ${{ matrix.stem }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -173,48 +173,75 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: /usr/bin/python3 scripts/device_image.py fetch --device "$DEVICE" --track "$TRACK" --firmware "$FIRMWARE"
       - name: 核验原厂分区并打包镜像
-        id: pack
         run: |
           echo "$DIGEST  stock/stock.img" | sha256sum --check
-          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
-            # Release names are parsed by Skyward's updater.
-            name="skyward-$GITHUB_REF_NAME-$DEVICE-$STOCK"
-            if [[ "$PARTITION" == vendor_boot ]]; then name="$name-vendor_boot"; fi
-          else
-            name="Skyward-$MODEL-$TRACK-$STOCK-$PARTITION-${GITHUB_SHA::7}"
-          fi
           /usr/bin/python3 scripts/device_image.py pack --device "$DEVICE" --track "$TRACK" \
-            --firmware "$FIRMWARE" --out "out/$name.img"
-          echo "name=$name" >> "$GITHUB_OUTPUT"
+            --firmware "$FIRMWARE" --out "out/$NAME.img"
       - name: 压缩并检查单镜像 ZIP
         working-directory: out
-        env:
-          NAME: ${{ steps.pack.outputs.name }}
         run: |
           zip -q -9 "$NAME.zip" "$NAME.img"
           unzip -tq "$NAME.zip"
           test "$(unzip -Z1 "$NAME.zip")" = "$NAME.img"
-      - id: upload
-        name: 上传镜像
+      - name: 上传镜像
         uses: actions/upload-artifact@v7
         with:
-          path: out/${{ steps.pack.outputs.name }}.zip
+          path: out/${{ matrix.stem }}.zip
           archive: false
           if-no-files-found: error
           retention-days: 7
-      - name: 写入下载入口和 ZIP 校验值
-        env:
-          NAME: ${{ steps.pack.outputs.name }}
-          URL: ${{ steps.upload.outputs.artifact-url }}
-        run: |
-          digest=$(sha256sum "out/$NAME.zip" | cut -d' ' -f1)
-          printf '### [%s.zip](%s)\n\n目标分区：`%s`  \nSHA-256：`%s`\n' "$NAME" "$URL" "$PARTITION" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
-  # An explicit version tag still publishes the full upstream default set.
+  summary:
+    name: 下载清单与校验值
+    needs: [plan, recovery]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: 读取本次上传的原始 ZIP 信息
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > artifacts.json
+      - name: 按机型汇总实际下载链接
+        env:
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+          TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          python3 scripts/release_notes.py summary --matrix "$MATRIX" --tag "$TAG" \
+            --commit "$GITHUB_SHA" --repository "$GITHUB_REPOSITORY" --artifacts artifacts.json \
+            --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+      - name: 上传 ZIP 校验清单
+        id: sums
+        uses: actions/upload-artifact@v7
+        with:
+          path: SHA256SUMS
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - name: 附上校验清单入口
+        env:
+          URL: ${{ steps.sums.outputs.artifact-url }}
+        run: printf '\n[下载 SHA256SUMS](%s) · 镜像保留 7 天，tools 不是刷机包。\n' "$URL" >> "$GITHUB_STEP_SUMMARY"
+      - name: 预览中文版发行说明（不会创建发行版）
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          echo '<details><summary>下次发行说明预览（未发布）</summary>' >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/release_notes.py preview --repository "$GITHUB_REPOSITORY" \
+            --commit "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          echo '</details>' >> "$GITHUB_STEP_SUMMARY"
+
   release:
-    name: 发布版本标签
-    if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: recovery
+    name: 生成发行草稿（需人工发布）
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: summary
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -223,26 +250,41 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v8
+      - name: 确认标签与提交一致，保护已编辑的草稿
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          remote=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq '.sha')
+          test "$remote" = "$GITHUB_SHA"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' > tags.txt
+          if grep -Fxq -- "$GITHUB_REF_NAME" tags.txt; then
+            echo "::error::已有同名草稿或发行版，请在 Releases 中检查。不会自动覆盖。"
+            exit 1
+          fi
+      - name: 下载同次运行的镜像
+        uses: actions/download-artifact@v8
         with:
-          pattern: skyward-*
+          pattern: skyward-*.zip
           path: images
           merge-multiple: true
           skip-decompress: true
-      - name: 生成发行版校验清单
-        working-directory: images
-        run: sha256sum -- *.zip > SHA256SUMS
-      - name: 核对全部发行文件并发布
+      - name: 下载本次校验清单
+        uses: actions/download-artifact@v8
+        with:
+          name: SHA256SUMS
+          path: images
+          skip-decompress: true
+      - name: 逐包核对文件名、镜像长度、CRC 与 SHA-256
+        run: |
+          python3 scripts/release_notes.py draft --tag "$GITHUB_REF_NAME" --images images \
+            --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" > notes.md
+      - name: 保存草稿，不公开发布
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
-          zips=()
-          for config in devices/*.toml; do
-            device=$(basename "$config" .toml)
-            model=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["device"]["model"])' "$config")
-            matches=(images/skyward-"$GITHUB_REF_NAME"-"$device"-*.zip)
-            test "${#matches[@]}" -eq 1 && test -f "${matches[0]}" || exit 1
-            zips+=("${matches[0]}#$model ($device)")
-          done
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes "${zips[@]}" images/SHA256SUMS
+          mapfile -t assets < assets.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --draft --prerelease --verify-tag --latest=false \
+            --title "Skyward Recovery $GITHUB_REF_NAME · 小米与 REDMI 国行适配" \
+            --notes-file notes.md "${assets[@]}" images/SHA256SUMS
+          echo '发行草稿已保存。请在 Releases 核对附件和说明后手动发布。' >> "$GITHUB_STEP_SUMMARY"

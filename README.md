@@ -1,16 +1,16 @@
 # Skyward Recovery
 
-**简体中文** · [English](README.en.md)　｜　[获取构建包](https://github.com/yujianwudi/skyward/actions/workflows/build.yml) · [支持的机型](#支持的机型) · [本地构建](#本地构建)
+**简体中文** · [English](README.en.md)　｜　[发行版](https://github.com/yujianwudi/skyward/releases) · [自动构建](https://github.com/yujianwudi/skyward/actions/workflows/build.yml) · [支持的机型](#支持的机型) · [本地构建](#本地构建)
 
-![Skyward Recovery](assets/hero.jpg)
+[![构建状态](https://github.com/yujianwudi/skyward/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/yujianwudi/skyward/actions/workflows/build.yml)
 
-本项目基于 Skyward 二次开发，为小米与 REDMI 国行设备提供第三方 Recovery。可以从手机、U 盘或电脑安装 ROM，备份和恢复数据，也能在 Android 无法启动时检查分区、导出日志。
+面向小米与 REDMI 国行设备的第三方 Recovery。即使 Android 无法启动，也可以从 U 盘或电脑安装兼容的 ROM、检查分区、导出日志。需要读取内部存储时，能否解密取决于设备与系统版本。
 
-本项目由社区利用业余时间维护，为爱发电。感谢 Kirk Lin（`kirklin/skyward`）开发原项目，感谢 `miyangyang/Skyward-madrid` 为小米 18 Pro Max 适配提供参考。这里不是小米官方发布渠道。
+> **第一次下载？** 先在下表核对手机型号和完整版本。优先选[公开发行版](https://github.com/yujianwudi/skyward/releases)；还没有匹配版本时，再看 [Actions 的临时构建](https://github.com/yujianwudi/skyward/actions/workflows/build.yml)。两边都没有时，不要用相近的版本替代。
 
 ## 支持的机型
 
-每次推送到 `main`，自动构建下面 **6 款机型的 10 份镜像**。正式版和 Beta 指小米原厂系统底包的渠道，不代表 Skyward 的发布等级或实机验证进度。
+`main` 与发行草稿共用 **6 款机型、10 份镜像**。正式版和 Beta 指原厂系统底包，不代表 Skyward 的成熟度或真机验证进度。
 
 | 机型 | 正式版底包 | Beta 底包 | 目标分区 |
 | --- | --- | --- | --- |
@@ -28,20 +28,32 @@
 
 ## 获取构建包
 
-1. 登录 GitHub，打开本仓库的 [Actions → 构建 Skyward Recovery](https://github.com/yujianwudi/skyward/actions/workflows/build.yml)，选择 `main` 最近一次成功的运行。
-2. 在页面底部 **Artifacts** 下载对应 ZIP。文件名按「机型、渠道、完整底包版本、目标分区、提交短号」排列。`stable` 是正式版，`beta` 是测试版；`tools` 是内部打包工具，不是刷机包。
-3. 对照运行摘要里的 **ZIP SHA-256** 校验下载文件，再解压得到单个 `.img`。Windows 可以运行 `Get-FileHash .\文件名.zip -Algorithm SHA256`，Linux 可以运行 `sha256sum 文件名.zip`。
+| 入口 | 适合谁 | 如何选包 |
+| --- | --- | --- |
+| [Releases · 公开发行版](https://github.com/yujianwudi/skyward/releases) | 日常使用 | 点击发行说明中对应机型下的完整版本号，再下载同一版的 `SHA256SUMS` |
+| [Actions · 临时构建](https://github.com/yujianwudi/skyward/actions/workflows/build.yml) | 测试新提交 | 登录 GitHub，打开 `main` 最近一次成功的运行，在「下载清单与校验值」中选择版本。产物保留 7 天 |
 
-构建包保留 **7 天**。有仓库写入权限的维护者可点 **Run workflow**，按机型名称和渠道重建。「全部渠道」只包含有记录的组合；指定不存在的 Beta 会直接提示，不会混用正式版。普通推送和手动构建不创建 Release。
+**示例**：REDMI K100 Pro Max 的 `OS4.0.100.1.XGNCNXM` 选 Beta 的 `recovery`，不能用正式版的 `OS4.0.9.0.XGNCNXM` 替代。`tools` 是内部工具，不是刷机包。
+
+下载后对照同次构建的 `SHA256SUMS` 校验 **ZIP**。Windows 使用 `Get-FileHash .\文件名.zip -Algorithm SHA256`，Linux 使用 `sha256sum 文件名.zip`。一致后再解压，压缩包内应只有一个 `.img`。
+
+<details>
+<summary>维护者：手动构建与发行草稿</summary>
+
+在 Actions 选择 **Run workflow**，按手机名称和渠道构建。「全部渠道」仅构建已收录的组合；指定不存在的 Beta 不会回退到正式版。推送 `main` 或手动运行均不创建发行版。只有匹配版本的标签推送才会生成草稿，须人工确认后公开。详见[发行维护指南](docs/releasing.md)。
+
+</details>
 
 ## 安装前请确认
 
 - Bootloader 已解锁；已备份重要数据，并保留与当前系统匹配的原厂分区镜像和可用恢复途径。
 - 下载的是 **Recovery 镜像压缩包**，不是 HyperOS 系统 OTA。不要直接把 ZIP 当作系统更新包安装。先确认设备实际分区布局、当前槽位和快照状态，不确定时不要刷入或切槽。
 - 构建成功仅表示编译和自动检查通过，不保证所有底包在真机上的触控、解密、通信和启动都正常。反馈时请提供机型、完整系统版本、目标分区、构建编号和脱敏日志。
-- 机内「Skyward 更新」仍使用上游发布源，不是本仓库的 Actions 下载入口。使用本分支镜像请以这里的版本表和构建产物为准。
+- 机内「Skyward 更新」仍使用上游发布源，不等于本仓库的发行版或 Actions 构建。请从上方入口获取本项目镜像。
 
 ## 功能概览
+
+![Skyward Recovery](assets/hero.jpg)
 
 | 入口 | 用途 |
 | --- | --- |
@@ -209,6 +221,10 @@ cargo run --release -p skyward-preview -- target/preview --lang en
 修正翻译时，直接修改对应语言文件里的文字。用 `skyward-preview --lang` 把页面按这种语言绘制出来检查效果：每绘制完一个页面，它会列出这个页面上显示不下的文字：`cut short in` 是以省略号结尾的文字，`set at 80% in` 是为了放进按键、按钮或滑动条而缩小了字号的文字，`past the edge in` 是超出屏幕的文字，`overlap in` 是互相重叠的两段文字。
 
 </details>
+
+## 致谢
+
+本项目由社区利用业余时间维护，为爱发电。感谢 Kirk Lin（`kirklin/skyward`）从零开发基于 Rust 的 Skyward，感谢 `miyangyang/Skyward-madrid` 为小米 18 Pro Max 适配提供参考，也感谢每位测试与反馈的用户。本项目并非小米官方发行版。
 
 ## 许可证
 

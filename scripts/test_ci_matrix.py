@@ -1,4 +1,4 @@
-"""Guard the ten automatic builds and the separate tag-release path."""
+"""Guard the shared build plan and both README tables."""
 
 import unittest
 
@@ -46,11 +46,17 @@ class BuildPlan(unittest.TestCase):
             with self.assertRaises(ValueError):
                 matrix.builds(device, channel)
 
-    def test_upstream_choices_and_tagged_builds_keep_default_profiles(self):
+    def test_releases_match_main_and_upstream_devices_remain_manual(self):
         version = catalog.load(catalog.ROOT / "Cargo.toml")["workspace"]["package"]["version"]
         rows = matrix.builds(tag="v" + version)
-        self.assertEqual({j["device"] for j in rows}, {p.stem for p in (catalog.ROOT / "devices").glob("*.toml")})
-        self.assertEqual({j["track"] for j in rows}, {"stable"})
+        self.assertEqual(rows, matrix.builds())
+        self.assertEqual(len(rows), 10)
+        self.assertEqual(len({matrix.stem(j, "v" + version) for j in rows}), 10)
+        self.assertEqual(len({matrix.stem(j, "a" * 40) for j in rows}), 10)
+        with self.assertRaises(ValueError):
+            matrix.builds("小米 14", tag="v" + version)
+        with self.assertRaises(ValueError):
+            matrix.builds(track="Beta", tag="v" + version)
         self.assertEqual(matrix.builds("小米 13")[0]["firmware"], "")
         with self.assertRaises(ValueError):
             matrix.builds(tag="v-invalid")

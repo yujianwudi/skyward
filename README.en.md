@@ -1,16 +1,16 @@
 # Skyward Recovery
 
-[简体中文](README.md) · **English**　|　[Download builds](https://github.com/yujianwudi/skyward/actions/workflows/build.yml) · [Supported devices](#supported-devices) · [Build locally](#build-locally)
+[简体中文](README.md) · **English**　|　[Releases](https://github.com/yujianwudi/skyward/releases) · [CI builds](https://github.com/yujianwudi/skyward/actions/workflows/build.yml) · [Supported devices](#supported-devices) · [Build locally](#build-locally)
 
-![Skyward Recovery](assets/hero.jpg)
+[![Build status](https://github.com/yujianwudi/skyward/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/yujianwudi/skyward/actions/workflows/build.yml)
 
-A community-maintained fork of Skyward, a recovery written in Rust, for Chinese Xiaomi and REDMI firmware. Install ROMs from local storage, USB or a computer, back up and restore files, and inspect partitions or export logs when Android will not boot.
+A community recovery for Xiaomi and REDMI devices running Chinese firmware. Even when Android will not boot, you can install a compatible ROM from USB or a computer, inspect partitions and export logs. Access to encrypted internal storage depends on the device and OS version.
 
-Thanks to Kirk Lin (`kirklin/skyward`) for the original project and to `miyangyang/Skyward-madrid` for the Xiaomi 18 Pro Max port that informed this work. This volunteer project is not an official Xiaomi release channel.
+> **First download?** Match the model and complete OS version below. Start with [published releases](https://github.com/yujianwudi/skyward/releases). If there is no match, check [temporary Actions builds](https://github.com/yujianwudi/skyward/actions/workflows/build.yml). Do not substitute an image for a similar build.
 
 ## Supported devices
 
-Every push to `main` builds **10 images for six models**. Stable and Beta refer to Xiaomi's stock firmware channels, not to Skyward's release status or hardware validation.
+`main` builds and release drafts share one inventory: **10 images for six models**. Stable and Beta describe stock firmware, not Skyward's release status or hardware validation.
 
 | Model | Stable firmware | Beta firmware | Target |
 | --- | --- | --- | --- |
@@ -28,20 +28,32 @@ A dash means that no build is pinned for that channel. There is no silent fallba
 
 ## Get a build
 
-1. Sign in to GitHub, open [Actions → 构建 Skyward Recovery](https://github.com/yujianwudi/skyward/actions/workflows/build.yml) in this fork, and select a successful run on `main`.
-2. Under **Artifacts**, choose the ZIP by model, channel, exact firmware version, partition and short commit ID. The `tools` artifact is for packaging, not for flashing.
-3. Check the **ZIP SHA-256** against the run summary, then extract the single `.img` file. Use `Get-FileHash .\filename.zip -Algorithm SHA256` in PowerShell or `sha256sum filename.zip` on Linux.
+| Source | Best for | How to choose |
+| --- | --- | --- |
+| [Releases](https://github.com/yujianwudi/skyward/releases) | Regular use | Click your exact version in the release table. Download `SHA256SUMS` from the same release. |
+| [Actions](https://github.com/yujianwudi/skyward/actions/workflows/build.yml) | Testing new commits | Sign in, open a successful `main` run and find the download table under “下载清单与校验值”. Artifacts expire in 7 days. |
 
-Images are retained for **7 days**. Maintainers with write access can select **Run workflow**, a model and a channel. The default builds every available combination for the six models. Explicitly requesting an unavailable Beta fails before compilation. Normal pushes and manual runs do not publish releases.
+**Example:** For a REDMI K100 Pro Max on `OS4.0.100.1.XGNCNXM`, choose the Beta `recovery` image, not the stable `OS4.0.9.0.XGNCNXM` image. The `tools` artifact is not a firmware package.
+
+Verify the **ZIP** against `SHA256SUMS` from that run or release. Use `Get-FileHash .\filename.zip -Algorithm SHA256` in PowerShell or `sha256sum filename.zip` on Linux. Extract the single `.img` only after the hash matches.
+
+<details>
+<summary>Maintainers: manual builds and release drafts</summary>
+
+Use **Run workflow** to select a model and stock channel. The default includes all available combinations. Unavailable Beta selections never fall back to stable. Neither a push to `main` nor a manual run creates a release. Only a matching version tag creates a draft for human review. See the [release guide in Chinese](docs/releasing.md).
+
+</details>
 
 ## Before installing
 
 - You need an unlocked bootloader, backups of important data, the correct stock image and a working way to restore it.
 - This is a **recovery image archive**, not a HyperOS OTA. Do not sideload the ZIP as a system update. Verify the device layout, current slot and snapshot state before writing. If unsure, do not flash or switch slots.
 - A passing build is not a hardware test. When reporting issues, include the model, full firmware version, partition, build number and redacted logs.
-- The in-device Skyward updater still reads upstream releases. Use the table and Actions artifacts above for this fork.
+- The in-device Skyward updater still reads upstream releases. Use this fork’s Releases or Actions builds instead.
 
 ## Features at a glance
+
+![Skyward Recovery](assets/hero.jpg)
 
 | Page | What it does |
 | --- | --- |
@@ -276,6 +288,10 @@ or slider, `past the edge in` for a text that runs off the screen, and `overlap 
 for two texts that run into each other.
 
 </details>
+
+## Credits
+
+This volunteer fork builds on Kirk Lin’s Rust recovery (`kirklin/skyward`) and the Xiaomi 18 Pro Max work in `miyangyang/Skyward-madrid`. Thank you to both projects and everyone who tests builds and reports issues. This is not an official Xiaomi distribution.
 
 ## License
 
