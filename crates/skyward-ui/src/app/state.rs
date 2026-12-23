@@ -87,9 +87,14 @@ pub struct State {
     pub source: Source,
     /// The name of the file being installed, when it is one on the phone.
     pub package_name: Option<String>,
-    /// Exact path and size of a locally chosen package, for a fresh preflight
-    /// from the update page. The source distinguishes a place from a full path.
+    /// Original selection, never substituted with an online offer.
     pub retry_package: Option<(String, u64)>,
+    pub retry_stamp: Option<skyward_install::fuse::FileStamp>,
+    pub install_details: bool,
+    /// Inline confirmation for a previous OTA, not consent to install the new one.
+    pub inline_abandon: bool,
+    /// The advanced shortcut opens the local status first, without a network request.
+    pub snapshot_tools: bool,
     /// What the install script last run showed, its latest lines.
     pub script_output: Vec<String>,
     /// A zip's install script runs only if the zip was signed with one of
@@ -312,6 +317,10 @@ impl Default for State {
             source: Source::Computer,
             package_name: None,
             retry_package: None,
+            retry_stamp: None,
+            install_details: false,
+            inline_abandon: false,
+            snapshot_tools: false,
             script_output: Vec::new(),
             check_signature: false,
             recovery_partitions: false,

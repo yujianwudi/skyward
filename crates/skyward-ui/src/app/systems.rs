@@ -96,7 +96,7 @@ impl App {
             self.state.update = standing;
             // A grant belongs only to the reading it accompanied.
             self.state.abandon = Abandon::Hidden;
-            if self.screen() == Screen::AbandonUpdate {
+            if self.confirming_abandon() {
                 self.close_abandon();
             }
             self.refresh();

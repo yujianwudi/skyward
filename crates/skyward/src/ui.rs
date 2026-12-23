@@ -1881,7 +1881,7 @@ impl<'a> Pages<'a> {
         self.parts_told(now)?;
         self.backup_told(now);
         self.merge_told(now)?;
-        self.abandon_told();
+        self.abandon_told(now)?;
         self.systems_told(now)?;
         self.wlan_told(now)?;
         self.keep_settings(now)?;
@@ -2935,6 +2935,23 @@ impl Pages<'_> {
             Effect::InstallPath(path) => {
                 if self.may_install(now)? {
                     self.installer = Some(Installer::open(PathBuf::from(path), detach(self.programs.to_vec()), install_options(&self.app))?);
+                }
+            }
+            Effect::RecheckFile { place, path, stamp } => {
+                let file = match place {
+                    Some(place) => in_place(place, &path),
+                    None => PathBuf::from(path),
+                };
+                let started = self.may_install(now).and_then(|ready| {
+                    ensure!(ready, "file transfer is still using the package");
+                    Installer::recheck(file, stamp, detach(self.programs.to_vec()), install_options(&self.app))
+                });
+                match started {
+                    Ok(installer) => self.installer = Some(installer),
+                    Err(e) => {
+                        let failure = skyward_install::Failure::Unreadable(format!("{e:#}"));
+                        self.app.install(skyward_install::Event::Finished(skyward_install::Outcome::Failed(failure)), now);
+                    }
                 }
             }
             Effect::Flash { partition, place, pick } => {

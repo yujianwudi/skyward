@@ -92,6 +92,8 @@ pub struct Options {
 /// What the installer tells the screen, in the order it happens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
+    /// Identity of the open file for an in-place preflight retry. Never used for streams.
+    LocalFile(fuse::FileStamp),
     /// USB is ready for `adb sideload`.
     Waiting,
     /// A package of this many bytes is being looked at: one the computer

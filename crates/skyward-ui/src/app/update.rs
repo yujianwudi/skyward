@@ -56,7 +56,7 @@ pub const DOWNLOADS: &str = "downloaded_rom";
 impl State {
     /// A download can still be paused on this page. It never authorizes
     /// changing snapshots, nor does the presence of a complete zip.
-    fn update_busy(&self) -> bool {
+    pub(crate) fn update_busy(&self) -> bool {
         self.abandoning
             || self.downloading()
             || self.check == Check::Asking
@@ -64,13 +64,35 @@ impl State {
             || self.systems_work.is_some()
             || self.backup_job.as_ref().is_some_and(|job| job.outcome.is_none())
             || self.part_work.as_ref().is_some_and(|job| job.outcome.is_none())
-            || !matches!(self.install, Install::Idle)
+            || !(matches!(self.install, Install::Idle) || self.install_conflict())
+    }
+
+    /// This installer has *ended*. Keep its selection and failure on the
+    /// installation page, without treating a running installer as idle.
+    pub fn install_conflict(&self) -> bool {
+        if matches!(self.source, Source::Asked { .. } | Source::Rescue) {
+            return false;
+        }
+        match &self.install {
+            Install::Finished { outcome: Outcome::Refused(Refusal::Pending(_)), .. } => true,
+            Install::Finished { outcome: Outcome::Failed(failure), damage: None } => {
+                self.update_failed || matches!(failure, skyward_install::Failure::Engine(_))
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn can_recheck_file(&self) -> bool {
+        self.install_conflict() && self.can_start_update() && self.retry_available()
+            && self.retry_package.is_some() && self.retry_stamp.is_some()
     }
 
     pub(crate) fn can_abandon(&self) -> bool {
         self.abandon == Abandon::Ready
             && matches!(self.update, Standing::Writing | Standing::Installed(_))
             && !self.update_busy()
+            && (!self.install_conflict() || self.source == Source::Computer
+                || self.retry_package.is_some() && self.retry_available())
     }
 
     /// A coarse reading alone cannot authorize a write. Likewise, the
@@ -129,7 +151,8 @@ impl App {
     /// page opens and network checks must not masquerade as manual checks.
     pub fn update_rechecked(&mut self, before: (&Standing, Abandon), now: u64) {
         use texts::update::abandon as said;
-        if self.state.abandoning || self.screen() != Screen::Update {
+        if self.state.abandoning || !(self.screen() == Screen::Update
+            || self.screen() == Screen::Installing && self.state.install_conflict()) {
             return;
         }
         let message = if matches!(self.state.abandon, Abandon::Unknown | Abandon::ImageInvalid | Abandon::ImageMissing
@@ -153,7 +176,7 @@ impl App {
             Abandon::Cleared | Abandon::Deferred | Abandon::Reclaiming if self.state.update != Standing::None => Abandon::Unknown,
             _ => status,
         };
-        if self.screen() == Screen::AbandonUpdate && !self.state.can_abandon() {
+        if self.confirming_abandon() && !self.state.can_abandon() {
             self.close_abandon();
         }
         self.refresh();
@@ -168,6 +191,11 @@ impl App {
         }
     }
 
+    pub fn confirming_abandon(&self) -> bool {
+        self.screen() == Screen::AbandonUpdate
+            || self.screen() == Screen::Installing && self.state.install_conflict() && self.state.inline_abandon
+    }
+
     /// A different update or a failed recheck invalidates even a swipe
     /// already in progress. Show the new reading on the update page.
     pub(super) fn close_abandon(&mut self) {
@@ -175,18 +203,60 @@ impl App {
         self.drag = Drag::Idle;
         self.finger = None;
         self.state.confirm = 0.0;
-        self.back(0);
+        if self.state.inline_abandon {
+            self.state.inline_abandon = false;
+            self.refresh();
+        } else {
+            self.back(0);
+        }
+    }
+
+    /// Only the completion of a verified in-place cancellation may resume
+    /// the preflight automatically. A passive refresh never calls this.
+    pub fn resume_after_abandon(&mut self) -> Option<Effect> {
+        if !matches!(self.state.abandon, Abandon::Cleared | Abandon::Reclaiming) {
+            return None;
+        }
+        self.recheck_file()
+    }
+
+    /// Reuse the current page. The old installer has exited, and this
+    /// effect can only open the original file, never authorize a write.
+    pub(super) fn recheck_file(&mut self) -> Option<Effect> {
+        if self.screen() != Screen::Installing || !self.state.can_recheck_file() {
+            return None;
+        }
+        let place = match self.state.source {
+            Source::File(p) => Some(p),
+            Source::Opened { .. } => None,
+            _ => return None,
+        };
+        let (path, size) = self.state.retry_package.clone()?;
+        let stamp = self.state.retry_stamp.take()?;
+        self.state.install = Install::Checking { size, stage: None };
+        self.state.update_failed = false;
+        self.state.reflash = None;
+        self.state.script_output.clear();
+        self.state.install_details = false;
+        self.state.reboot_once = false;
+        self.state.confirm = 0.0;
+        *self.top_mut() = (Screen::Installing, 0.0, Focus::Unset);
+        self.settle_page();
+        self.refresh();
+        Some(Effect::RecheckFile { place, path, stamp })
     }
 
     /// Replace the finished installer rather than stacking a second one
     /// above it. An online package already has its update page underneath.
     pub(super) fn review_update(&mut self) -> Vec<Effect> {
-        if self.state.source == Source::Rescue
+        if self.state.install_conflict() || self.state.source == Source::Rescue
             || !matches!(self.state.install, Install::Finished { outcome: Outcome::Refused(Refusal::Pending(_)) | Outcome::Failed(_), .. })
         {
             return Vec::new();
         }
         self.state.install = Install::Idle;
+        self.state.retry_package = None;
+        self.state.retry_stamp = None;
         self.leave(false);
         self.stack.pop();
         if self.stack.last().is_some_and(|s| s.0 == Screen::Update) {
@@ -462,50 +532,148 @@ mod tests {
         assert!(app.confirmed(Confirm::AbandonUpdate, 0).is_empty());
     }
 
+    fn stamp() -> skyward_install::fuse::FileStamp {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        skyward_install::fuse::LocalFile::open(&path).unwrap().0.stamp().unwrap()
+    }
+
+    fn interrupted(app: &mut App) {
+        app.install(Event::LocalFile(stamp()), 0);
+        app.install(Event::Finished(Outcome::Refused(Refusal::Pending(SnapshotState::Snapshotted))), 0);
+        app.set_update(Standing::Writing);
+        app.set_abandon(Abandon::Ready);
+    }
+
     #[test]
-    fn a_refused_local_package_keeps_its_exact_path_instead_of_the_online_offer() {
-        let (f, i) = (fonts(), info());
+    fn inline_cancel_keeps_the_usb_rom_and_needs_a_separate_swipe_to_install() {
+        let (f, mut i) = (fonts(), DeviceInfo { slot: Some(Slot::A), snapshot: SnapshotState::Snapshotted, ..info() });
         let mut app = App::new(Screen::Install, W, H, PPD);
         app.state.update_server = true;
         app.update_checked(Ok(Some(newest())), Have::Whole(4096));
         app.set_usb_drive(Some(UsbDrive::Shown));
         let path = "updates/subfolder/original.zip";
-        let start = app.install_file(Place::UsbDrive, path.into(), 128, 0);
-        app.install(Event::Finished(Outcome::Refused(Refusal::Pending(SnapshotState::Snapshotted))), 0);
-        app.set_update(Standing::Writing);
-        app.set_abandon(Abandon::Ready);
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Open(Screen::Update), 1000), [Effect::ReadUpdate]);
-        assert_eq!(app.screen(), Screen::Update);
-        assert!(!offered(&mut app, &f, &i, Action::RetryUpdate));
+        app.install_file(Place::UsbDrive, path.into(), 128, 0);
+        interrupted(&mut app);
+        let stack = app.stack.len();
+        let hits = |app: &mut App| app.frame(&f, &i).hits.iter().map(|h| h.action).collect::<Vec<_>>();
+        assert_eq!(hits(&mut app), [Action::InstallDetails, REVIEW, Action::Back]);
+        assert_eq!(tap_at(&mut app, &f, &i, Action::InstallDetails, 1000), [Effect::ReadUpdate]);
+        assert!(offered(&mut app, &f, &i, Action::Open(Screen::Logs)));
+        assert_eq!(app.screen(), Screen::Installing);
         assert!(app.act(Action::RetryUpdate, 1000).is_empty());
+        assert_eq!(tap_at(&mut app, &f, &i, REVIEW, 1100), [Effect::ReadUpdate]);
+        assert!(!offered(&mut app, &f, &i, ABANDON));
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(app.screen(), Screen::Installing);
+        assert_eq!(app.stack.len(), stack);
+        assert!(tap_at(&mut app, &f, &i, Action::Back, 1200).is_empty());
+        assert_eq!(hits(&mut app), [Action::InstallDetails, REVIEW, Action::Back]);
+        assert_eq!(tap_at(&mut app, &f, &i, REVIEW, 1300), [Effect::ReadUpdate]);
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(swipe_at(&mut app, &f, &i, Confirm::AbandonUpdate, 1500), [Effect::AbandonUpdate]);
+        assert!(!app.frame(&f, &i).back && !app.can_edge_back() && app.back(1550).is_empty());
+        assert!(app.frame(&f, &i).hits.is_empty());
+        assert!(app.confirmed(Confirm::AbandonUpdate, 1550).is_empty());
+        i.snapshot = SnapshotState::None;
         app.set_update(Standing::None);
-        app.set_abandon(Abandon::Cleared);
-        assert_eq!(app.state.install, Install::Idle);
-        assert!(!offered(&mut app, &f, &i, Action::InstallDownloaded));
-        assert!(app.act(Action::InstallDownloaded, 1000).is_empty());
-        assert_eq!(tap_at(&mut app, &f, &i, Action::RetryUpdate, 1000), start);
+        app.abandon_finished(Abandon::Reclaiming);
+        assert_eq!(app.resume_after_abandon(), Some(Effect::RecheckFile {
+            place: Some(Place::UsbDrive), path: path.into(), stamp: stamp(),
+        }));
+        assert_eq!(app.resume_after_abandon(), None);
+        assert_eq!((app.screen(), app.stack.len()), (Screen::Installing, stack));
         assert_eq!(app.state.install, Install::Checking { size: 128, stage: None });
+        assert!(app.confirmed(Confirm::Install, 1700).is_empty());
+        app.install(Event::Ready { version: Some("OS4".into()), wipe: false }, 2000);
+        assert_eq!(app.state.package_name.as_deref(), Some("original.zip"));
+        assert_eq!(app.frame(&f, &i).hits.iter().map(|h| h.action).collect::<Vec<_>>(), [Action::Confirm(Confirm::Install)]);
+        assert_eq!(swipe_at(&mut app, &f, &i, Confirm::Install, 3000), [Effect::Install]);
     }
 
     #[test]
-    fn an_engine_failure_with_snapshots_returns_to_the_original_update_page() {
-        let (f, i) = (fonts(), info());
+    fn downloaded_package_uses_the_same_inline_review_and_never_asks_the_network() {
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::B), snapshot: SnapshotState::Snapshotted, ..info() });
         let mut app = App::new(Screen::Advanced, W, H, PPD);
+        app.state.data = Data::Open;
         app.state.update_server = true;
         app.update_checked(Ok(Some(newest())), Have::Whole(4096));
+        app.set_update(Standing::Writing);
         tap(&mut app, &f, &i, Action::Open(Screen::Update));
-        tap(&mut app, &f, &i, Action::InstallDownloaded);
+        let original = format!("{DOWNLOADS}/{}", newest().name);
+        assert_eq!(tap(&mut app, &f, &i, Action::ReviewDownloaded), [Effect::InstallFile(Place::Storage, original.clone())]);
+        app.install(Event::LocalFile(stamp()), 0);
         app.install(Event::Installing { version: None }, 0);
         app.install(Event::Finished(Outcome::Failed(skyward_install::Failure::Engine(7))), 0);
-        assert!(!offered(&mut app, &f, &i, Action::Open(Screen::Update)));
         app.set_update(Standing::Writing);
-        app.set_abandon(Abandon::Unavailable);
-        assert_eq!(tap_at(&mut app, &f, &i, Action::Open(Screen::Update), 1000), [Effect::ReadUpdate]);
-        assert_eq!((app.screen(), &app.state.install), (Screen::Update, &Install::Idle));
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(app.state.retry_package, Some((original.clone(), 4096)));
+        assert!(!offered(&mut app, &f, &i, Action::Open(Screen::Update)));
+        assert_eq!(tap_at(&mut app, &f, &i, REVIEW, 1000), [Effect::ReadUpdate]);
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(swipe_at(&mut app, &f, &i, Confirm::AbandonUpdate, 1100), [Effect::AbandonUpdate]);
+        app.set_update(Standing::None);
+        app.abandon_finished(Abandon::Cleared);
+        assert_eq!(app.resume_after_abandon(), Some(Effect::RecheckFile {
+            place: Some(Place::Storage), path: original, stamp: stamp(),
+        }));
+        app.install(Event::Ready { version: None, wipe: false }, 1200);
+        assert!(matches!(app.state.install, Install::Confirming { .. }));
+        assert_eq!(app.back(2200), [Effect::Cancel, Effect::ReadUpdate]);
+        assert_eq!(app.screen(), Screen::Update);
+        assert!(app.state.retry_package.is_none());
         assert_eq!(app.state.have, Have::Whole(4096));
-        assert!(!offered(&mut app, &f, &i, Action::InstallDownloaded));
-        app.key(Key::Back, 1000);
-        assert_eq!(app.screen(), Screen::Advanced, "no stale installer or duplicate update page");
+        app.back(2300);
+        assert_eq!(app.screen(), Screen::Advanced);
+    }
+
+    #[test]
+    fn failed_or_stale_cancellation_does_not_resume_or_lose_the_selected_file() {
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::A), snapshot: SnapshotState::Snapshotted, ..info() });
+        let mut app = App::new(Screen::Install, W, H, PPD);
+        app.install_opened("/sdcard/rom.zip".into(), 500, 0);
+        interrupted(&mut app);
+        assert_eq!(app.act(REVIEW, 1000), [Effect::ReadUpdate]);
+        app.set_abandon(Abandon::Ready);
+        app.set_update(Standing::UserspaceMerge);
+        assert!(!app.confirming_abandon());
+        assert!(!offered(&mut app, &f, &i, REVIEW));
+        assert!(app.confirmed(Confirm::AbandonUpdate, 1001).is_empty());
+        app.set_update(Standing::Writing);
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(app.act(REVIEW, 1100), [Effect::ReadUpdate]);
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(app.confirmed(Confirm::AbandonUpdate, 1200), [Effect::AbandonUpdate]);
+        app.abandon_finished(Abandon::Failed);
+        assert_eq!(app.resume_after_abandon(), None);
+        assert_eq!(app.screen(), Screen::Installing);
+        assert_eq!(app.state.retry_package, Some(("/sdcard/rom.zip".into(), 500)));
+        assert!(offered(&mut app, &f, &i, Action::RefreshUpdate));
+        app.set_update(Standing::None);
+        app.set_abandon(Abandon::Deferred);
+        assert_eq!(app.resume_after_abandon(), None);
+        assert_eq!(app.act(Action::RetryUpdate, 1400), [Effect::RecheckFile {
+            place: None, path: "/sdcard/rom.zip".into(), stamp: stamp(),
+        }]);
+        app.install(Event::Finished(Outcome::Failed(skyward_install::Failure::Changed)), 1500);
+        assert!(!offered(&mut app, &f, &i, Action::Confirm(Confirm::Install)));
+    }
+
+    #[test]
+    fn an_ended_sideload_cannot_be_replayed_as_a_local_package() {
+        let (f, mut i) = (fonts(), DeviceInfo { slot: Some(Slot::A), snapshot: SnapshotState::Snapshotted, ..info() });
+        let mut app = sideloading(&f, &i);
+        app.install(Event::Finished(Outcome::Refused(Refusal::Pending(SnapshotState::Snapshotted))), 0);
+        app.set_update(Standing::Writing);
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(app.act(REVIEW, 1000), [Effect::ReadUpdate]);
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(app.confirmed(Confirm::AbandonUpdate, 1100), [Effect::AbandonUpdate]);
+        i.snapshot = SnapshotState::None;
+        app.set_update(Standing::None);
+        app.abandon_finished(Abandon::Cleared);
+        assert!(app.resume_after_abandon().is_none());
+        assert!(offered(&mut app, &f, &i, Action::Sideload));
+        assert!(!offered(&mut app, &f, &i, Action::RetryUpdate));
     }
 
     #[test]
@@ -560,29 +728,30 @@ mod tests {
     }
 
     #[test]
-    fn the_update_page_asks_the_server_as_it_opens_once_a_network_is_joined() {
+    fn advanced_snapshot_management_is_local_but_online_update_still_checks() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Advanced, W, H, PPD);
         app.state.wlan = Some(connected("Skyward"));
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate], "a phone whose server is not known asks nothing");
-        app.key(Key::Back, 0);
         app.state.update_server = true;
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate, Effect::CheckUpdate]);
-        app.update_checked(Err(Unanswered::Failed("update.miui.com did not answer".into())), Have::Nothing);
-        app.key(Key::Back, 0);
-        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), vec![Effect::ReadUpdate, Effect::CheckUpdate], "a failed check is tried again");
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Update)), [Effect::ReadUpdate]);
+        assert!(app.state.snapshot_tools);
+        assert_eq!(app.state.check, Check::Idle);
+        assert_eq!(tap(&mut app, &f, &i, Action::CheckUpdate), [Effect::CheckUpdate]);
+        app.update_checked(Err(Unanswered::Failed("offline".into())), Have::Nothing);
+        app.back(1000);
+        assert!(!app.state.snapshot_tools);
+        assert_eq!(app.arrive_at(Screen::Update), [Effect::ReadUpdate, Effect::CheckUpdate]);
     }
+
     #[test]
     fn disabled_space_is_informational_and_a_retry_still_requires_a_new_confirmation() {
         let (f, i) = (fonts(), info());
         let mut app = App::new(Screen::Install, W, H, PPD);
         app.state.data = Data::Open;
         let path = "downloaded_rom/same.zip";
-        let action = app.install_file(Place::Storage, path.into(), 1234, 0);
-        app.install(Event::Finished(Outcome::Refused(Refusal::Pending(SnapshotState::Snapshotted))), 0);
-        assert_eq!(app.review_update(), [Effect::ReadUpdate]);
-        app.set_update(Standing::Writing);
-        app.set_abandon(Abandon::Ready);
+        app.install_file(Place::Storage, path.into(), 1234, 0);
+        interrupted(&mut app);
+        assert_eq!(app.screen(), Screen::Installing);
         assert!(app.act(Action::RetryUpdate, 0).is_empty());
         app.set_update(Standing::None);
         for status in [Abandon::ImageInvalid, Abandon::BootConflict, Abandon::NeedsSystem, Abandon::InUse] {
@@ -596,7 +765,9 @@ mod tests {
             assert!(!offered(&mut app, &f, &i, REVIEW));
             assert_ne!(app.state.abandon_note(), None);
         }
-        assert_eq!(app.act(Action::RetryUpdate, 10), action);
+        assert_eq!(app.act(Action::RetryUpdate, 10), [Effect::RecheckFile {
+            place: Some(Place::Storage), path: path.into(), stamp: stamp(),
+        }]);
         app.install(Event::Ready { version: None, wipe: false }, 0);
         assert!(matches!(app.state.install, Install::Confirming { .. }));
         assert!(!app.state.reboot_once);
@@ -619,24 +790,34 @@ mod tests {
             app.install(Event::Finished(Outcome::Refused(Refusal::Pending(SnapshotState::Snapshotted))), t);
         }
         assert_eq!(app.state.engine_issue.as_ref(), Some(&problem));
-        assert_eq!(app.review_update(), [Effect::ReadUpdate]);
+        assert_eq!(app.screen(), Screen::Installing);
         assert!(app.state.retry_package.is_some());
+        app.set_update(Standing::Writing);
+        app.set_abandon(Abandon::Ready);
+        assert_eq!(app.act(REVIEW, 15), [Effect::ReadUpdate]);
+        app.set_abandon(Abandon::Ready);
         app.set_usb_drive(None);
         app.set_usb_drive(Some(UsbDrive::Shown));
         assert!(app.state.retry_package.is_none());
         assert!(app.act(Action::RetryUpdate, 20).is_empty());
+        assert!(!app.confirming_abandon());
+        assert!(app.confirmed(Confirm::AbandonUpdate, 25).is_empty());
     }
 
     #[test]
     fn auto_reboot_is_one_shot_local_only_and_requires_all_results() {
         let mut app = App::new(Screen::Install, W, H, PPD);
+        assert!(!app.state.reboot_once);
+        app.act(Action::RebootOnce, 0);
         app.install_file(Place::Storage, "rom.zip".into(), 42, 0);
         app.install(Event::Ready { version: None, wipe: true }, 0);
-        assert!(!app.state.can_offer_reboot());
+        assert!(!app.state.can_offer_reboot() && !app.state.reboot_once);
+        let mut app = App::new(Screen::Install, W, H, PPD);
+        app.act(Action::RebootOnce, 0);
+        app.install_file(Place::Storage, "rom.zip".into(), 42, 0);
         app.install(Event::Ready { version: None, wipe: false }, 1);
         assert!(app.state.can_offer_reboot());
-        assert!(!app.state.reboot_once);
-        app.act(Action::RebootOnce, 2);
+        assert!(app.state.reboot_once);
         app.install(Event::Installing { version: None }, 3);
         app.install(Event::Finished(Outcome::Installed { slot: Slot::B, wipe: false }), 4);
         assert!(!app.state.may_reboot_installed());

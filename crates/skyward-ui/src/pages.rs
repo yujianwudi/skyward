@@ -15,7 +15,7 @@ use crate::geom::Rect;
 use crate::lang::{same, Lang, Text};
 use crate::search;
 use crate::term::{self, Term};
-use crate::texts;
+use crate::texts::{self, install_flow as flow};
 use crate::theme::Theme;
 use crate::icons::{self, Icon};
 use crate::widgets::{self, Caption, Detail, DockButton, Fact, Outline, Row, Spec, SystemCard, SystemMark, Tone, Trail};
@@ -907,85 +907,59 @@ pub fn reboot(cx: &Ctx) -> Frame {
     Frame::new(t, fit(c, t, track.y + track.h), out, l.pick(texts::page::REBOOT), top)
 }
 
-/// Installing, opened from the home page: the system on the phone now, and
-/// where a package can come from.
+/// Keep the four sources in one stable position, even while data is
+/// locked. A warning about an old task belongs to the selected operation.
 pub fn install(cx: &Ctx) -> Frame {
-    let (t, f, i, l) = (cx.t, cx.f, cx.info, cx.state.lang);
+    let (t, f, i, s, l) = (cx.t, cx.f, cx.info, cx.state, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
-    let mut facts = Vec::new();
-    if let Some(v) = &i.os_version {
-        facts.push((l.pick(texts::install::CURRENT_SYSTEM), v.clone()));
-    }
-    if let Some(p) = &i.security_patch {
-        facts.push((l.pick(texts::install::SECURITY_PATCH), fmt::patch(l, p)));
-    }
-    if let Some(s) = i.slot {
-        facts.push((l.pick(texts::slot::CURRENT), texts::install::slot_detail(l, s.letter(), s.other().letter())));
-    }
-    let ways = l.pick(texts::install::WAYS);
-    let y = if facts.is_empty() {
-        widgets::section_first(&mut c, t, f, top, ways)
+    let version = i.os_version.as_deref().unwrap_or(l.pick(texts::common::UNREADABLE));
+    let system = match version.strip_prefix("OS").and_then(|v| v.split_once('.')) {
+        Some((major, _)) if !major.is_empty() && major.bytes().all(|n| n.is_ascii_digit()) => format!("HyperOS {major}"),
+        _ => version.to_owned(),
+    };
+    let slot = i.slot.map_or("—", Slot::letter);
+    let summary = widgets::list(&mut c, t, f, top, &[
+        Row::new(l.pick(texts::install::CURRENT_SYSTEM)).trail(Trail::Text(&system)),
+        Row::new(l.pick(texts::slot::CURRENT)).trail(Trail::Text(slot)),
+    ]);
+    let open = s.data.storage_open();
+    let storage = Row::new(l.pick(texts::place::STORAGE)).icon(BLUE, Icon::Folder);
+    let storage = if open {
+        storage
     } else {
-        let y = widgets::section_first(&mut c, t, f, top, l.pick(texts::common::THIS_PHONE));
-        let y = widgets::info_card(&mut c, t, f, y, &facts);
-        widgets::section(&mut c, t, f, y, ways)
+        storage.subtitle(l.pick(if s.data == Data::Erased { texts::data::ERASED } else { texts::decrypt::NEEDED }))
     };
-    let mut rows = Vec::new();
-    let pending = cx.state.update_outstanding(i.snapshot);
-    let (title, detail) = update_status(cx);
-    if pending {
-        let row = Row::new(title).icon(ORANGE, Icon::Layers);
-        rows.push(detail.as_deref().map_or(row, |note| row.subtitle(note)));
-    }
-    // Internal storage opens with the data partition, which the decrypt
-    // page opens or tells why it does not.
-    let data = &cx.state.data;
-    let (storage, from_storage) = if data.storage_open() {
-        (texts::install::CHOOSE_IN_STORAGE, Action::Open(Screen::Choose(Place::Storage)))
-    } else if *data == Data::Erased {
-        (texts::data::ERASED, Action::Open(Screen::Decrypt))
+    let usb = Row::new("USB OTG").icon(PURPLE, Icon::UsbDrive);
+    let usb = if matches!(s.usb_drive, Some(UsbDrive::Unreadable(_))) {
+        usb.subtitle(l.pick(texts::usb_drive::UNREADABLE))
     } else {
-        (texts::decrypt::NEEDED, Action::Open(Screen::Decrypt))
+        usb
     };
-    // The drive's page waits for one to be plugged in, and says why one
-    // that is cannot be read.
-    let usb = match &cx.state.usb_drive {
-        Some(UsbDrive::Shown) => texts::install::CHOOSE_ON_USB_DRIVE,
-        Some(UsbDrive::Unreadable(_)) => texts::usb_drive::UNREADABLE,
-        None => texts::usb_drive::WANTED,
-    };
-    rows.push(Row::new(install_title(l, Source::File(Place::Storage))).icon(BLUE, Icon::Phone).subtitle(l.pick(storage)));
-    rows.push(Row::new(install_title(l, Source::File(Place::UsbDrive))).icon(PURPLE, Icon::UsbDrive).subtitle(l.pick(usb)));
-    let sideload = l.pick(texts::install::SIDELOAD);
-    rows.push(Row::new(install_title(l, Source::Computer)).icon(GREEN, Icon::Usb).subtitle(sideload));
-    let mut actions = Vec::new();
-    if pending {
-        actions.push(Action::Open(Screen::Update));
+    let sources = widgets::list(&mut c, t, f, summary.bottom + t.m.card_gap, &[
+        storage,
+        usb,
+        Row::new("ADB Sideload").icon(GREEN, Icon::Usb),
+        Row::new(l.pick(texts::install::DOWNLOADS)).icon(ORANGE, Icon::Install),
+    ]);
+    let mut out = hits(&sources.rows, &[
+        Action::Open(if open { Screen::Choose(Place::Storage) } else { Screen::Decrypt }),
+        Action::Open(Screen::Choose(Place::UsbDrive)), Action::Sideload, Action::BrowseDownloads,
+    ]);
+    let y = widgets::section(&mut c, t, f, sources.bottom, l.pick(flow::OPTIONS));
+    let mut rows = vec![Row::new(l.pick(texts::install::VERIFY_SIGNATURES)).trail(Trail::Switch(s.check_signature))];
+    let mut actions = vec![Action::Toggle(Switch::Signature)];
+    if s.recovery_partitions {
+        rows.push(Row::new(l.pick(flow::KEEP)).trail(Trail::Switch(s.keep_recovery)));
+        actions.push(Action::Toggle(Switch::KeepRecovery));
     }
-    actions.extend([from_storage, Action::Open(Screen::Choose(Place::UsbDrive)), Action::Sideload]);
-    if data.storage_open() {
-        rows.push(Row::new(l.pick(texts::install::DOWNLOADS)).icon(GREEN, Icon::Folder).subtitle(DOWNLOADS));
-        actions.push(Action::BrowseDownloads);
-    }
-    let methods = widgets::list(&mut c, t, f, y, &rows);
-    let mut out = hits(&methods.rows, &actions);
-    // A phone that can hold a second system installs one from here too.
-    let what = l.pick(match cx.state.dual_boot {
-        true => texts::install::WHAT_WITH_SECOND_SYSTEM,
-        false => texts::install::WHAT,
-    });
-    let y = widgets::footnote(&mut c, t, f, methods.bottom, what);
-    let y = widgets::section(&mut c, t, f, y, l.pick(texts::common::OPTIONS));
-    let check = Row::new(l.pick(texts::install::VERIFY_SIGNATURES)).trail(Trail::Switch(cx.state.check_signature));
-    let signature = widgets::list(&mut c, t, f, y, &[check]);
-    out.extend(hits(&signature.rows, &[Action::Toggle(Switch::Signature)]));
-    let mut y = widgets::footnote(&mut c, t, f, signature.bottom, l.pick(texts::install::VERIFY_SIGNATURES_NOTE));
-    if cx.state.recovery_partitions {
-        let row = Row::new(l.pick(texts::install::FLASH_SKYWARD_AGAIN)).trail(Trail::Switch(cx.state.keep_recovery));
-        let options = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row]);
-        out.extend(hits(&options.rows, &[Action::Toggle(Switch::KeepRecovery)]));
-        y = widgets::footnote(&mut c, t, f, options.bottom, l.pick(texts::install::FLASH_SKYWARD_AGAIN_NOTE));
+    rows.push(Row::new(l.pick(flow::REBOOT)).trail(Trail::Switch(s.reboot_once)));
+    actions.push(Action::RebootOnce);
+    let options = widgets::list(&mut c, t, f, y, &rows);
+    out.extend(hits(&options.rows, &actions));
+    let mut y = options.bottom;
+    if s.check_signature {
+        y = widgets::footnote(&mut c, t, f, y, l.pick(texts::install::VERIFY_SIGNATURES_NOTE));
     }
     Frame::new(t, fit(c, t, y), out, l.pick(texts::page::INSTALL), top)
 }
@@ -1118,16 +1092,114 @@ fn script_output(c: &mut Canvas, cx: &Ctx, y: f32, rows: &mut Option<Rows>) -> f
     y
 }
 
-/// The slots an image can be flashed to, each by its letter where the
-/// slot the phone runs from is known.
-fn pick_title(l: Lang, pick: Pick, current: Option<Slot>) -> String {
-    match (pick, current) {
-        (Pick::Current, Some(slot)) => texts::flash::current_slot(l, slot.letter()),
-        (Pick::Current, None) => l.pick(texts::slot::CURRENT).into(),
-        (Pick::Other, Some(slot)) => texts::flash::other_slot(l, slot.other().letter()),
-        (Pick::Other, None) => l.pick(texts::flash::OTHER_SLOT_UNNAMED).into(),
-        (Pick::Both, _) => l.pick(texts::flash::BOTH_SLOTS).into(),
+/// The IMG path alone gets a slot selector. The returned hits are the
+/// original relative picks; their visible letters follow the booted slot.
+fn image_slots(c: &mut Canvas, cx: &Ctx, y: f32, selected: Pick, out: &mut Vec<Hit>) -> f32 {
+    let (t, f, l, slot) = (cx.t, cx.f, cx.state.lang, cx.info.slot);
+    let m = &t.m;
+    let width = (m.w as f32 - 2.0 * m.margin - 2.0 * m.dp(8.0)) / 3.0;
+    let labels = [l.pick(flow::CURRENT), l.pick(flow::OTHER), l.pick(flow::BOTH)];
+    let letters = [slot.map(Slot::letter), slot.map(|s| s.other().letter()), None];
+    let names = std::array::from_fn::<_, 3, _>(|k| match letters[k] {
+        Some(letter) => format!("{letter}  {}", labels[k]),
+        None => labels[k].to_string(),
+    });
+    let px = m.dp(15.0);
+    let stacked = names.iter().any(|s| c.text_width(&f.heading, s, px) > width - m.dp(12.0));
+    let height = m.dp(if stacked { 64.0 } else { 50.0 });
+    for (k, pick) in Pick::ALL.into_iter().enumerate() {
+        let x = m.margin + k as f32 * (width + m.dp(8.0));
+        let (bg, fg) = if pick == selected {
+            (t.pal.accent, Rgba::rgb(255, 255, 255))
+        } else {
+            (t.pal.card, t.pal.text)
+        };
+        c.fill_round_rect(x, y, width, height, m.dp(15.0), bg);
+        let (middle, cy) = (x + width / 2.0, y + height / 2.0);
+        if stacked && let Some(letter) = letters[k] {
+            c.text_center_in(&f.heading, letter, middle, cy - m.dp(10.0), px, fg, width - m.dp(8.0));
+            c.text_center_in(&f.value, labels[k], middle, cy + m.dp(10.0), m.dp(12.5), fg, width - m.dp(8.0));
+        } else {
+            c.text_center_in(&f.heading, &names[k], middle, cy, px, fg, width - m.dp(8.0));
+        }
+        out.push(Hit { rect: Rect::new(x, y, width, height), action: Action::FlashSlots(pick) });
     }
+    y + height
+}
+
+fn image_choice(c: &mut Canvas, cx: &Ctx, choice: &crate::app::Choice, out: &mut Vec<Hit>) -> f32 {
+    let (t, f, s, i, l) = (cx.t, cx.f, cx.state, cx.info, cx.state.lang);
+    let (kind, holds) = fmt::image_kind(l, choice.kind);
+    let file = s.package_name.as_deref().unwrap_or(kind);
+    let size = fmt::bytes(choice.size);
+    let facts = widgets::list(c, t, f, t.m.content_top, &[
+        Row::new(l.pick(flow::FILE)).trail(Trail::Text(file)),
+        Row::new(l.pick(flow::SIZE)).trail(Trail::Text(&size)),
+    ]);
+    let mut y = facts.bottom + t.m.card_gap;
+    if choice.selecting || choice.chosen().is_none() {
+        y = widgets::section(c, t, f, facts.bottom, l.pick(flow::PARTITION));
+        let rooms: Vec<String> = choice.partitions.iter().map(|p| fmt::partition_room(l, p)).collect();
+        let rows: Vec<Row> = choice.partitions.iter().zip(&rooms).enumerate().map(|(k, (p, room))| {
+            if p.fits {
+                Row::new(&p.target.name)
+                    .subtitle(fmt::partition_role(l, &p.target))
+                    .trail(Trail::CheckValue(room, Some(choice.partition == Some(k))))
+            } else {
+                Row::new(&p.target.name)
+                    .subtitle(fmt::partition_short(l, &p.target))
+                    .tint(t.pal.placeholder)
+                    .trail(Trail::CheckValue(room, None))
+            }
+        }).collect();
+        let parts = widgets::list(c, t, f, y, &rows);
+        for (k, (&rect, p)) in parts.rows.iter().zip(&choice.partitions).enumerate() {
+            if p.fits {
+                out.push(Hit { rect, action: Action::FlashPartition(k) });
+            }
+        }
+        use texts::flash;
+        let note = l.pick(match (choice.fits(), s.source) {
+            (true, Source::Computer) => flash::CHOOSE_ENDS_SIDELOAD,
+            (true, Source::Rescue) => flash::CHOOSE_LEAVES_RESCUE,
+            (true, _) => flash::CHOOSE,
+            (false, Source::Computer) => flash::NONE_FITS_ENDS_SIDELOAD,
+            (false, Source::Rescue) => flash::NONE_FITS_LEAVES_RESCUE,
+            (false, _) => flash::NONE_FITS,
+        });
+        return widgets::footnote(c, t, f, parts.bottom, note);
+    }
+    let chosen = choice.chosen().expect("a target was selected");
+    let selectable = choice.partitions.len() > 1;
+    let trail = if selectable { Trail::Choice(&chosen.name) } else { Trail::Text(&chosen.name) };
+    let parts = widgets::list(c, t, f, y, &[Row::new(l.pick(flow::PARTITION)).trail(trail)]);
+    if selectable {
+        out.extend(hits(&parts.rows, &[Action::ChoosePartition]));
+    }
+    y = parts.bottom;
+    if !chosen.likely || s.package_name.is_none() {
+        y = widgets::footnote(c, t, f, y, &format!("{kind} · {holds}"));
+    }
+    match chosen.place {
+        FlashPlace::Slotted if i.snapshot == SnapshotState::None => {
+            y = widgets::section(c, t, f, y, l.pick(flow::SLOT));
+            y = image_slots(c, cx, y, choice.pick, out);
+        }
+        FlashPlace::Logical | FlashPlace::Slotted => {
+            let slot = i.slot.map_or(l.pick(texts::slot::CURRENT).to_owned(), |v| texts::flash::current_slot(l, v.letter()));
+            y = widgets::list(c, t, f, y + t.m.card_gap, &[Row::new(l.pick(flow::SLOT)).trail(Trail::Text(&slot))]).bottom;
+        }
+        FlashPlace::Single => {}
+    }
+    let (label, danger) = confirm_label(Confirm::Flash, s);
+    let track = widgets::confirm(c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
+    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
+    let note = l.pick(match s.source {
+        Source::Computer => texts::flash::OVERWRITES_ENDS_SIDELOAD,
+        Source::Rescue => texts::flash::OVERWRITES_LEAVES_RESCUE,
+        _ => texts::flash::OVERWRITES,
+    });
+    widgets::footnote(c, t, f, track.y + track.h, note)
 }
 
 /// Installing a package step by step: receiving what the computer sends
@@ -1141,7 +1213,12 @@ pub fn installing(cx: &Ctx) -> Frame {
     if fitted(t, bottom) > c.h {
         (c, out, rows, bottom) = installing_on(cx, sheet(cx, fitted(t, bottom), t.pal.bg));
     }
-    Frame { rows, ..Frame::new(t, fit(c, t, bottom), out, install_title(s.lang, s.source), t.m.content_top) }
+    let title = match s.install {
+        Install::Choosing(_) | Install::Flashing { .. } => s.lang.pick(flow::FLASH),
+        _ if s.install_conflict() => s.lang.pick(texts::page::INSTALL),
+        _ => install_title(s.lang, s.source),
+    };
+    Frame { rows, back: !s.abandoning, ..Frame::new(t, fit(c, t, bottom), out, title, t.m.content_top) }
 }
 
 /// The installing page drawn on `c`, which is given back with what the page
@@ -1152,6 +1229,10 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
     let (mut out, mut rows) = (Vec::new(), None);
     let top = t.m.content_top;
     let computer = s.source == Source::Computer;
+    if s.install_conflict() && s.abandoning {
+        let y = widgets::progress_card(&mut c, t, f, top, l.pick(texts::update::abandon::BUSY), "", None);
+        return (c, out, rows, y);
+    }
     let bottom = match &s.install {
         Install::Idle | Install::Starting | Install::Ending if computer => {
             let to = if s.adb { texts::installing::TO_SIDELOAD } else { texts::installing::TO_SIDELOAD_ADB_OFF };
@@ -1218,82 +1299,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 Source::File(Place::UsbDrive) | Source::Opened { drive: true } => widgets::footnote(&mut c, t, f, y, l.pick(texts::installing::KEEP_USB_DRIVE)),
             }
         }
-        Install::Choosing(choice) => {
-            let (name, holds) = fmt::image_kind(l, choice.kind);
-            let detail = texts::installing::size_and_holds(l, fmt::bytes(choice.size), &holds);
-            let y = widgets::list(&mut c, t, f, top, &[standing(name, GREEN, Icon::Install, &detail)]).bottom;
-            let y = widgets::section(&mut c, t, f, y, l.pick(texts::flash::PARTITION));
-            // Each partition shows the room it has. One the image does not
-            // fit in says so in place of what it is for, and is not there
-            // to choose.
-            let rooms: Vec<String> = choice.partitions.iter().map(|p| fmt::partition_room(l, p)).collect();
-            let rows: Vec<Row> = choice
-                .partitions
-                .iter()
-                .zip(&rooms)
-                .enumerate()
-                .map(|(k, (p, room))| match p.fits {
-                    true => Row::new(&p.target.name)
-                        .subtitle(fmt::partition_role(l, &p.target))
-                        .trail(Trail::CheckValue(room, Some(choice.partition == Some(k)))),
-                    false => Row::new(&p.target.name)
-                        .subtitle(fmt::partition_short(l, &p.target))
-                        .tint(t.pal.placeholder)
-                        .trail(Trail::CheckValue(room, None)),
-                })
-                .collect();
-            let parts = widgets::list(&mut c, t, f, y, &rows);
-            let fitting = parts.rows.iter().zip(&choice.partitions).enumerate().filter(|(_, (_, p))| p.fits);
-            out.extend(fitting.map(|(k, (&rect, _))| Hit { rect, action: Action::FlashPartition(k) }));
-            match choice.chosen() {
-                // Nothing is there to agree to until a partition is chosen,
-                // and nothing at all where the image fits in none of them.
-                None => {
-                    use texts::flash;
-                    let note = l.pick(match (choice.fits(), s.source) {
-                        (true, Source::Computer) => flash::CHOOSE_ENDS_SIDELOAD,
-                        (true, Source::Rescue) => flash::CHOOSE_LEAVES_RESCUE,
-                        (true, Source::File(_) | Source::Opened { .. } | Source::Asked { .. }) => flash::CHOOSE,
-                        (false, Source::Computer) => flash::NONE_FITS_ENDS_SIDELOAD,
-                        (false, Source::Rescue) => flash::NONE_FITS_LEAVES_RESCUE,
-                        (false, Source::File(_) | Source::Opened { .. } | Source::Asked { .. }) => flash::NONE_FITS,
-                    });
-                    widgets::footnote(&mut c, t, f, parts.bottom, note)
-                }
-                Some(chosen) => {
-                    // A partition the phone has in each slot goes to the
-                    // slots picked, and a logical one to the slot the phone
-                    // runs from, which is shown with nothing to pick; super
-                    // is in no slot.
-                    let bottom = match chosen.place {
-                        FlashPlace::Slotted if i.snapshot == SnapshotState::None => {
-                            let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
-                            let titles = Pick::ALL.map(|p| pick_title(l, p, i.slot));
-                            let rows: Vec<Row> =
-                                Pick::ALL.iter().zip(&titles).map(|(p, title)| Row::new(title).trail(Trail::Check(*p == choice.pick))).collect();
-                            let picks = widgets::list(&mut c, t, f, y, &rows);
-                            out.extend(hits(&picks.rows, &Pick::ALL.map(Action::FlashSlots)));
-                            picks.bottom
-                        }
-                        FlashPlace::Logical | FlashPlace::Slotted => {
-                            let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
-                            let title = pick_title(l, Pick::Current, i.slot);
-                            widgets::list(&mut c, t, f, y, &[Row::new(&title).trail(Trail::Check(true))]).bottom
-                        }
-                        FlashPlace::Single => parts.bottom,
-                    };
-                    let (label, danger) = confirm_label(Confirm::Flash, cx.state);
-                    let track = widgets::confirm(&mut c, t, f, bottom + t.m.dp(28.0), label, danger, s.confirm);
-                    out.push(Hit { rect: track, action: Action::Confirm(Confirm::Flash) });
-                    let note = l.pick(match s.source {
-                        Source::Computer => texts::flash::OVERWRITES_ENDS_SIDELOAD,
-                        Source::Rescue => texts::flash::OVERWRITES_LEAVES_RESCUE,
-                        Source::File(_) | Source::Opened { .. } | Source::Asked { .. } => texts::flash::OVERWRITES,
-                    });
-                    widgets::footnote(&mut c, t, f, track.y + track.h, note)
-                }
-            }
-        }
+        Install::Choosing(choice) => image_choice(&mut c, cx, choice, &mut out),
         Install::Confirming { version, wipe } => {
             use texts::installing::confirm;
             let (title, color, icon, detail, which) = if *wipe {
@@ -1316,14 +1322,13 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 (title, GREEN, Icon::Install, detail, Confirm::Install)
             };
             let y = widgets::list(&mut c, t, f, top, &[standing(&title, color, icon, &detail)]).bottom;
-            let y = if s.can_offer_reboot() {
-                let option = Row::new(l.pick(texts::install::REBOOT_ONCE)).trail(Trail::Switch(s.reboot_once));
-                let rows = widgets::list(&mut c, t, f, y + t.m.card_gap, &[option]);
-                out.extend(hits(&rows.rows, &[Action::RebootOnce]));
-                rows.bottom
-            } else {
-                y
-            };
+            let mut y = y;
+            if let Some(name) = &s.package_name && matches!(s.source, Source::File(_) | Source::Opened { .. }) {
+                y = widgets::footnote(&mut c, t, f, y, name);
+            }
+            if s.can_offer_reboot() && s.reboot_once {
+                y = widgets::footnote(&mut c, t, f, y, l.pick(texts::install::REBOOT_ONCE));
+            }
             let (label, danger) = confirm_label(which, cx.state);
             let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
             out.push(Hit { rect: track, action: Action::Confirm(which) });
@@ -1456,6 +1461,108 @@ fn until_installed(l: Lang, source: Source) -> &'static str {
     })
 }
 
+/// A pending OTA is a recoverable stop *inside* the current install.
+/// A different next-boot slot is not evidence of an update's target.
+fn install_conflict(c: &mut Canvas, cx: &Ctx, out: &mut Vec<Hit>) -> f32 {
+    use texts::update::abandon as a;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let known = s.update != Standing::Unknown && !matches!(s.abandon, Abandon::BootConflict | Abandon::ImageInvalid
+        | Abandon::ImageMissing | Abandon::ImageMismatch);
+    let current = cx.info.slot;
+    let target = match s.update {
+        Standing::Installed(slot) if known => Some(slot),
+        Standing::Writing if s.abandon == Abandon::Ready => current.map(Slot::other),
+        Standing::Waiting | Standing::Compressed if known => current,
+        _ => None,
+    };
+    let status = if known && s.update == Standing::Writing { l.pick(flow::WRITING) } else { update_status(cx).0 };
+    let outstanding = s.update_outstanding(cx.info.snapshot);
+    let title = if known && outstanding && !matches!(s.update, Standing::None | Standing::Merged) {
+        l.pick(flow::UNFINISHED)
+    } else {
+        status
+    };
+    let missing = matches!(s.source, Source::File(_) | Source::Opened { .. })
+        && (!s.retry_available() || s.retry_package.is_none());
+    let tip = if missing {
+        l.pick(texts::installed::CHOOSE_ANOTHER)
+    } else if !outstanding && s.source == Source::Computer {
+        l.pick(texts::installed::SEND_AGAIN)
+    } else if !outstanding {
+        s.abandon_note().unwrap_or(l.pick(a::RECHECK_PACKAGE))
+    } else if known && s.update != Standing::None {
+        l.pick(flow::IMPACT)
+    } else {
+        s.abandon_note().unwrap_or(l.pick(texts::update::standing::RECORDS_UNREAD))
+    };
+    let head = standing(title, if outstanding { ORANGE } else { GREEN }, Icon::Layers, tip);
+    let banner = widgets::list(c, t, f, t.m.content_top, &[head]);
+    let facts = [
+        Row::new(l.pick(texts::slot::CURRENT)).trail(Trail::Text(current.map_or("—", Slot::letter))),
+        Row::new(l.pick(flow::TARGET)).trail(Trail::Text(target.map_or("—", Slot::letter))),
+        Row::new(l.pick(flow::STATUS)).trail(Trail::Text(status)),
+    ];
+    let mut y = widgets::list(c, t, f, banner.bottom + t.m.card_gap, &facts).bottom;
+    if missing {
+        y = widgets::footnote(c, t, f, y, &fmt::failure(l, &skyward_install::Failure::Changed, s.source).0);
+    }
+    if let Some(name) = &s.package_name {
+        y = widgets::footnote(c, t, f, y, name);
+    }
+    if let Some(issue) = &s.engine_issue {
+        y = widgets::footnote(c, t, f, y, &fmt::engine_issue(l, issue));
+    } else if let Install::Finished { outcome: Outcome::Failed(failure), .. } = &s.install {
+        y = widgets::footnote(c, t, f, y, &fmt::failure(l, failure, s.source).0);
+    }
+    if s.inline_abandon && s.can_abandon() {
+        y = widgets::paragraph(c, t, f, y + t.m.card_gap, l.pick(a::NOTE));
+        let (label, danger) = confirm_label(Confirm::AbandonUpdate, s);
+        let track = widgets::confirm(c, t, f, y + t.m.dp(16.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::AbandonUpdate) });
+        let back = widgets::list(c, t, f, track.y + track.h + t.m.card_gap,
+            &[Row::new(l.pick(texts::common::CANCEL)).trail(Trail::None)]);
+        out.extend(hits(&back.rows, &[Action::Back]));
+        return back.bottom;
+    }
+    if let Some(reason) = s.abandon_note() && reason != tip && !missing {
+        y = widgets::footnote(c, t, f, y, reason);
+    }
+    if s.install_details {
+        if let Some(Ok(slots)) = &s.boot_slots {
+            let row = Row::new(l.pick(texts::reboot::NEXT_BOOT)).trail(Trail::Text(slots.active.letter()));
+            y = widgets::list(c, t, f, y + t.m.card_gap, &[row]).bottom;
+        }
+        if let Some(detail) = update_status(cx).1 {
+            y = widgets::footnote(c, t, f, y, &detail);
+        }
+    }
+    let mut rows = vec![Row::new(l.pick(if s.install_details { flow::COLLAPSE } else { flow::DETAILS })).trail(Trail::None)];
+    let mut actions = vec![Action::InstallDetails];
+    if s.install_details {
+        rows.push(Row::new(l.pick(texts::page::LOGS)));
+        actions.push(Action::Open(Screen::Logs));
+    }
+    if s.can_abandon() {
+        rows.push(Row::new(l.pick(flow::CANCEL_CHECK)).tint(t.pal.danger));
+        actions.push(Action::Open(Screen::AbandonUpdate));
+    } else if !outstanding && s.can_recheck_file() {
+        rows.push(Row::new(l.pick(a::RECHECK_PACKAGE)).tint(t.pal.accent));
+        actions.push(Action::RetryUpdate);
+    } else if !outstanding && s.source == Source::Computer {
+        rows.push(Row::new(l.pick(texts::installed::SEND_AGAIN)));
+        actions.push(Action::Sideload);
+    }
+    if s.install_details || outstanding && !s.can_abandon() {
+        rows.push(Row::new(l.pick(a::REFRESH)).trail(Trail::None));
+        actions.push(Action::RefreshUpdate);
+    }
+    rows.push(Row::new(l.pick(flow::BACK)).trail(Trail::None));
+    actions.push(Action::Back);
+    let controls = widgets::list(c, t, f, y + t.m.card_gap, &rows);
+    out.extend(hits(&controls.rows, &actions));
+    controls.bottom
+}
+
 /// How an install ended, and where to go from there: another package from
 /// the computer, or back to choose another file.
 fn finished(
@@ -1468,6 +1575,12 @@ fn finished(
     rows: &mut Option<Rows>,
 ) -> f32 {
     let (t, f, source, l) = (cx.t, cx.f, cx.state.source, cx.state.lang);
+    if cx.state.install_conflict()
+        && (matches!(outcome, Outcome::Refused(Refusal::Pending(_))) || cx.state.update_outstanding(cx.info.snapshot)
+            || matches!(cx.state.abandon, Abandon::Failed | Abandon::Cleared | Abandon::Reclaiming))
+    {
+        return install_conflict(c, cx, out);
+    }
     let gap = t.m.card_gap;
     use texts::installed;
     let choose_another = installed::CHOOSE_ANOTHER;
@@ -2390,38 +2503,43 @@ pub fn backup_job(cx: &Ctx) -> Frame {
     Frame { back: job.outcome.is_some(), ..Frame::new(t, fit(c, t, y), out, title, top) }
 }
 
-/// Tools for the experienced.
+/// Shortcuts to the existing tools, grouped by task. In particular dynamic
+/// partition management uses the slot's real, read-only super mount list.
 pub fn advanced(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
     let mut c = long_page(cx);
     let top = t.m.content_top;
-    let tools = widgets::list(&mut c, t, f, top, &[
+    let files = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
         Row::new(l.pick(texts::page::TERMINAL)).icon(SLATE, Icon::Terminal),
-        Row::new(l.pick(texts::page::RELABEL)).icon(PURPLE, Icon::Shield),
-        Row::new(l.pick(texts::page::FILESYSTEMS)).icon(RED, Icon::Mount),
-        Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
-        Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
+        Row::new(l.pick(flow::LOGS)).icon(ORANGE, Icon::Log),
     ]);
-    let mut out = hits(&tools.rows, &[
-        Action::Open(Screen::Files),
-        Action::Open(Screen::Terminal),
-        Action::Open(Screen::Relabel),
-        Action::Open(Screen::Filesystems),
-        Action::Open(Screen::Logs),
-        Action::Open(Screen::Update),
-    ]);
-    // These are shortcuts, never independent ways of changing a slot or unmapping super.
-    let mut bottom = tools.bottom;
+    let mut out = hits(&files.rows, &[Screen::Files, Screen::Terminal, Screen::Logs].map(Action::Open));
+    let mut rows = Vec::new();
+    let mut actions = Vec::new();
     if cx.info.slot.is_some() {
-        let more = widgets::list(&mut c, t, f, bottom + t.m.card_gap, &[
-            Row::new(l.pick(texts::slot::BOOT_SLOT)).icon(BLUE, Icon::Layers),
-            Row::new(l.pick(texts::page::MOUNT)).icon(PURPLE, Icon::Mount),
-        ]);
-        out.extend(hits(&more.rows, &[Action::Open(Screen::Slot), Action::Open(Screen::Mount)]));
-        bottom = more.bottom;
+        rows.push(Row::new(l.pick(flow::SLOTS)).icon(BLUE, Icon::Systems));
+        actions.push(Action::Open(Screen::Slot));
     }
-    Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::ADVANCED), top)
+    let snapshots = Row::new(l.pick(flow::SNAPSHOTS)).icon(GREEN, Icon::Layers);
+    rows.push(if cx.state.update_outstanding(cx.info.snapshot) || cx.state.downloading() {
+        snapshots.trail(Trail::Value(update_value(cx)))
+    } else {
+        snapshots
+    });
+    actions.push(Action::Open(Screen::Update));
+    if cx.info.slot.is_some() {
+        rows.push(Row::new(l.pick(flow::DYNAMIC)).icon(PURPLE, Icon::Mount));
+        actions.push(Action::Open(Screen::Mount));
+    }
+    let partitions = widgets::list(&mut c, t, f, files.bottom + t.m.card_gap, &rows);
+    out.extend(hits(&partitions.rows, &actions));
+    let repairs = widgets::list(&mut c, t, f, partitions.bottom + t.m.card_gap, &[
+        Row::new(l.pick(flow::REPAIR)).icon(ORANGE, Icon::Gear),
+        Row::new(l.pick(flow::LABELS)).icon(PURPLE, Icon::Shield),
+    ]);
+    out.extend(hits(&repairs.rows, &[Screen::Filesystems, Screen::Relabel].map(Action::Open)));
+    Frame::new(t, fit(c, t, repairs.bottom), out, l.pick(flow::ADVANCED), top)
 }
 
 /// Giving the data partition's files the SELinux labels the installed
@@ -2715,9 +2833,10 @@ pub fn update(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let top = t.m.content_top;
     let mut out = Vec::new();
+    let title = if s.snapshot_tools { flow::SNAPSHOTS } else { texts::page::UPDATE };
     if s.abandoning {
         let y = widgets::progress_card(&mut c, t, f, top, l.pick(texts::update::abandon::BUSY), "", None);
-        return Frame { back: false, ..Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top) };
+        return Frame { back: false, ..Frame::new(t, fit(c, t, y), out, l.pick(title), top) };
     }
     if let Standing::Merging(done) = s.update {
         let share = done as f32;
@@ -2727,7 +2846,7 @@ pub fn update(cx: &Ctx) -> Frame {
         if let Some(note) = s.abandon_note() {
             y = widgets::footnote(&mut c, t, f, y, note);
         }
-        return Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top);
+        return Frame::new(t, fit(c, t, y), out, l.pick(title), top);
     }
     let mut y = top;
     if let Some(v) = &i.os_version {
@@ -2736,25 +2855,11 @@ pub fn update(cx: &Ctx) -> Frame {
     }
     // An unfinished update comes before the online offer, not below its
     // download notes. No package is consumed by checking or abandoning it.
-    let first = s.update_outstanding(i.snapshot) || s.retry_package.is_some() || s.engine_issue.is_some() || matches!(s.abandon, Abandon::Cleared | Abandon::Reclaiming);
+    let first = s.snapshot_tools || s.update_outstanding(i.snapshot) || s.engine_issue.is_some() || matches!(s.abandon, Abandon::Cleared | Abandon::Reclaiming);
     if first {
         y = update_card(&mut c, cx, y, &mut out);
     }
-    if let Some((path, _)) = &s.retry_package {
-        let name = s.package_name.as_deref().unwrap_or(path);
-        let ready = s.can_start_update() && i.snapshot == SnapshotState::None && s.retry_available();
-        let row = if ready {
-            Row::new(l.pick(texts::update::abandon::RECHECK_PACKAGE))
-        } else {
-            Row::new(l.pick(texts::installing::PACKAGE)).trail(Trail::None)
-        };
-        let package = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row.subtitle(name)]);
-        if ready {
-            out.extend(hits(&package.rows, &[Action::RetryUpdate]));
-        }
-        y = package.bottom;
-    }
-    if s.update_server && (s.retry_package.is_none() || s.downloading()) {
+    if s.update_server {
         let online_update = l.pick(texts::update::ONLINE);
         y = if y == top { widgets::section_first(&mut c, t, f, y, online_update) } else { widgets::section(&mut c, t, f, y, online_update) };
         y = online(&mut c, cx, y, &mut out);
@@ -2762,7 +2867,7 @@ pub fn update(cx: &Ctx) -> Frame {
     if !first {
         y = update_card(&mut c, cx, y, &mut out);
     }
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top)
+    Frame::new(t, fit(c, t, y), out, l.pick(title), top)
 }
 
 fn update_card(c: &mut Canvas, cx: &Ctx, mut y: f32, out: &mut Vec<Hit>) -> f32 {
@@ -2910,6 +3015,13 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
             let install = widgets::list(c, t, f, y + t.m.card_gap, &[row]);
             out.extend(hits(&install.rows, &[Action::InstallDownloaded]));
             y = install.bottom;
+        }
+        (_, Have::Whole(_)) if !s.update_busy() && s.data.storage_open() => {
+            // Validate this specific download before offering any OTA action.
+            let row = Row::new(l.pick(texts::update::abandon::RECHECK_PACKAGE)).subtitle(&release.name);
+            let check = widgets::list(c, t, f, y + t.m.card_gap, &[row]);
+            out.extend(hits(&check.rows, &[Action::ReviewDownloaded]));
+            y = check.bottom;
         }
         (_, Have::Whole(_)) => {
             y = widgets::footnote(c, t, f, y, l.pick(texts::update::DOWNLOADED_TO_STORAGE));

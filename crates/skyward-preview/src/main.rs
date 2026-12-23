@@ -213,36 +213,61 @@ fn main() -> Result<()> {
     if args.iter().any(|a| a == "--ota") {
         // Standalone visual regression fixtures. Never access a real slot.
         use skyward_vab::Abandon;
-        let idle = DeviceInfo { slot: Some(Slot::B), ..info.clone() };
+        let idle = DeviceInfo { slot: Some(Slot::A), ..info.clone() };
+        let other = DeviceInfo { slot: Some(Slot::B), ..info.clone() };
         let busy = DeviceInfo { slot: idle.slot, ..pending };
-        for (name, screen, phone, stage, option) in [
-            ("01-install", Screen::Install, &idle, Standing::None, Abandon::Hidden),
-            ("02-interrupted", Screen::Update, &busy, Standing::Writing, Abandon::Ready),
-            ("03-confirm", Screen::AbandonUpdate, &busy, Standing::Writing, Abandon::Ready),
-            ("04-retry", Screen::Update, &idle, Standing::None, Abandon::Reclaiming),
-            ("05-reboot", Screen::Installing, &idle, Standing::None, Abandon::Hidden),
-            ("06-advanced", Screen::Advanced, &idle, Standing::None, Abandon::Hidden),
-            ("07-compressed", Screen::Update, &busy, Standing::UserspaceMerge, Abandon::Hidden),
+        for (name, screen, phone) in [
+            ("01-install", Screen::Install, &idle),
+            ("02-image", Screen::Installing, &idle),
+            ("03-advanced", Screen::Advanced, &idle),
+            ("04-interrupted", Screen::Installing, &busy),
+            ("05-confirm-cancel", Screen::Installing, &busy),
+            ("06-confirm-rom", Screen::Installing, &idle),
+            ("07-cannot-cancel", Screen::Installing, &busy),
+            ("08-image-b", Screen::Installing, &other),
+            ("09-vendor-boot", Screen::Install, &idle),
+            ("10-partitions", Screen::Installing, &idle),
         ] {
             let mut app = opened(screen, w, h, ppd);
-            app.state.recovery_partitions = true;
-            app.state.keep_recovery = true;
-            app.state.source = Source::File(Place::Storage);
-            app.set_boot_slots(Ok(BootSlots { active: Slot::B, bootable: [false, true], successful: [false, true] }));
-            app.state.update = stage;
-            app.state.abandon = option;
-            if screen == Screen::Installing {
-                app.state.install = Install::Confirming { version: Some("OS4.0.9.0.XPACNXM".into()), wipe: false };
-            } else if screen == Screen::Update && option != Abandon::Hidden {
-                app.state.package_name = Some("HyperOS-full.zip".into());
-                app.state.retry_package = Some(("downloaded_rom/HyperOS-full.zip".into(), 7_000_000_000));
-                if option == Abandon::Ready {
-                    let mut details = skyward_install::ota::Diagnostics::default();
-                    details.record("system_dlkm_a-cow-img");
-                    details.record("Can't open COW device");
-                    details.record("CancelUpdate() failed");
-                    app.state.engine_issue = details.failure(Some(7), Some(1));
+            let current = phone.slot.unwrap();
+            let valid = [current == Slot::A, current == Slot::B];
+            app.set_boot_slots(Ok(BootSlots { active: current, bootable: valid, successful: valid }));
+            let s = &mut app.state;
+            s.recovery_partitions = name != "09-vendor-boot";
+            s.keep_recovery = true;
+            s.source = Source::File(Place::Storage);
+            s.update = Standing::None;
+            s.abandon = Abandon::Hidden;
+            match name {
+                "02-image" | "08-image-b" | "10-partitions" => {
+                    let parts = ["boot", "recovery", "init_boot"].into_iter().map(|name| FlashCandidate {
+                        target: FlashTarget { name: name.into(), place: FlashPlace::Slotted, likely: name == "boot" },
+                        capacity: if name == "init_boot" { 8 << 20 } else { 128 << 20 },
+                        fits: name != "init_boot",
+                    }).collect();
+                    let kind = ImageKind::Boot { kernel: true, ramdisk: Ramdisk::Generic };
+                    let mut choice = Choice::new(kind, 96_000_000, parts);
+                    choice.selecting = name == "10-partitions";
+                    if name == "08-image-b" {
+                        choice.pick = Pick::Other;
+                        s.dark = true;
+                    }
+                    s.package_name = Some("boot.img".into());
+                    s.install = Install::Choosing(choice);
                 }
+                "04-interrupted" | "05-confirm-cancel" | "07-cannot-cancel" => {
+                    s.package_name = Some("HyperOS-full.zip".into());
+                    s.retry_package = Some(("downloaded_rom/HyperOS-full.zip".into(), 7_000_000_000));
+                    s.install = Install::Finished { outcome: Outcome::Refused(Refusal::Pending(phone.snapshot)), damage: None };
+                    s.update = Standing::Writing;
+                    s.abandon = if name == "07-cannot-cancel" { Abandon::InUse } else { Abandon::Ready };
+                    s.inline_abandon = name == "05-confirm-cancel";
+                }
+                "06-confirm-rom" => {
+                    s.package_name = Some("HyperOS-full.zip".into());
+                    s.install = Install::Confirming { version: Some("OS4.0.9.0.XPACNXM".into()), wipe: false };
+                }
+                _ => {}
             }
             let mut canvas = whole_page(&mut app, &fonts, phone);
             let theme = app.theme();

@@ -296,6 +296,8 @@ pub enum Action {
     Sideload,
     /// Send the image to one of the partitions it fits.
     FlashPartition(usize),
+    /// Expand the existing candidate list without accepting a write.
+    ChoosePartition,
     /// Send the image to these slots.
     FlashSlots(Pick),
     /// Leave the recovery for this target at once.
@@ -466,6 +468,10 @@ pub enum Action {
     InstallDownloaded,
     /// Recheck the same local package that led to a pending update.
     RetryUpdate,
+    /// Expand diagnostics without navigating away from the selected ROM.
+    InstallDetails,
+    /// Start a read-only preflight of an existing download despite an old OTA.
+    ReviewDownloaded,
     /// Browse local downloads without an online version query.
     BrowseDownloads,
     /// Reboot only after successful installation of this particular update.
@@ -545,6 +551,8 @@ pub enum Effect {
     /// Start installing the file at this full path, opened in the file
     /// manager, telling how it goes as [`Effect::Sideload`] does.
     InstallPath(String),
+    /// Reopen a known local file and stop at a fresh confirmation.
+    RecheckFile { place: Option<Place>, path: String, stamp: skyward_install::fuse::FileStamp },
     /// Write the image the installer holds to `partition`, which lies in
     /// `place`, in the slots `pick` means there.
     Flash { partition: String, place: FlashPlace, pick: Pick },

@@ -134,6 +134,8 @@ pub struct Choice {
     /// tapped where the image points to none it fits in.
     pub partition: Option<usize>,
     pub pick: Pick,
+    /// No swipe target is live while the partition list is open.
+    pub selecting: bool,
 }
 
 impl Choice {
@@ -142,7 +144,7 @@ impl Choice {
     /// those it fits in, it goes nowhere until one is chosen.
     pub fn new(kind: ImageKind, size: u64, partitions: Vec<FlashCandidate>) -> Choice {
         let partition = partitions.iter().position(|p| p.target.likely && p.fits);
-        Choice { kind, size, partitions, partition, pick: Pick::Current }
+        Choice { kind, size, partitions, partition, pick: Pick::Current, selecting: partition.is_none() }
     }
 
     /// The partition chosen.
@@ -227,6 +229,9 @@ impl App {
         s.reboot_once = false;
         s.update_failed = false;
         s.retry_package = None;
+        s.retry_stamp = None;
+        s.install_details = false;
+        s.inline_abandon = false;
     }
 
     /// What the system asked of the recovery before it started.
@@ -275,9 +280,13 @@ impl App {
         }
         let install = &mut self.state.install;
         match ev {
+            Event::LocalFile(stamp) => self.state.retry_stamp = Some(stamp),
             Event::Waiting => *install = Install::Waiting,
             Event::Checking { size } => *install = Install::Checking { size, stage: None },
-            Event::Ready { version, wipe } => *install = Install::Confirming { version, wipe },
+            Event::Ready { version, wipe } => {
+                self.state.reboot_once &= !wipe;
+                *install = Install::Confirming { version, wipe };
+            }
             Event::Installing { version } => {
                 self.state.engine_issue = None;
                 *install = Install::Updating { version, stage: None, overwriting: false };
@@ -357,17 +366,16 @@ impl App {
     fn install_named(&mut self, source: Source, name: Option<String>, size: u64, start: Effect, now: u64) -> Vec<Effect> {
         match self.state.install {
             Install::Idle | Install::Finished { .. } => {
-                // Online downloads have their own checked release and path. A
-                // locally chosen package must never be replaced by that release.
-                let local = self.screen() != Screen::Update || self.state.retry_package.is_some();
+                let path = match &start {
+                    Effect::InstallFile(_, path) | Effect::InstallPath(path) => path.clone(),
+                    _ => unreachable!("a named install starts with a file"),
+                };
+                // The option belongs to one trip through the install picker,
+                // never a later download, ADB request or file-manager install.
+                let reboot = self.state.reboot_once && matches!(self.screen(), Screen::Choose(_) | Screen::Install);
                 self.begin_install(Install::Checking { size, stage: None }, source, name);
-                if local {
-                    let path = match &start {
-                        Effect::InstallFile(_, path) | Effect::InstallPath(path) => path,
-                        _ => unreachable!("a named install starts with a file"),
-                    };
-                    self.state.retry_package = Some((path.clone(), size));
-                }
+                self.state.reboot_once = reboot;
+                self.state.retry_package = Some((path, size));
                 self.open(Screen::Installing);
                 vec![start]
             }
@@ -433,6 +441,7 @@ mod tests {
         app.install(Event::Image { kind, size: 201_326_592, partitions: slotted(&["recovery", "boot"]) }, 0);
         // The image lit the panel, so the user looks and taps past the wake
         // guard.
+        tap_at(&mut app, &f, &i, Action::ChoosePartition, 1000);
         tap_at(&mut app, &f, &i, Action::FlashPartition(1), 1000);
         tap_at(&mut app, &f, &i, Action::FlashSlots(Pick::Both), 1000);
         assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "boot".into(), place: FlashPlace::Slotted, pick: Pick::Both }]);
@@ -509,6 +518,7 @@ mod tests {
         let picks = |app: &mut App| app.frame(&f, &i).hits.iter().filter(|h| matches!(h.action, Action::FlashSlots(_))).count();
         assert_eq!(picks(&mut app), 3);
         tap_at(&mut app, &f, &i, Action::FlashSlots(Pick::Both), 1000);
+        tap_at(&mut app, &f, &i, Action::ChoosePartition, 1000);
         tap_at(&mut app, &f, &i, Action::FlashPartition(2), 1000);
         assert_eq!(picks(&mut app), 0, "a logical partition is the running slot's, with nothing to pick");
         assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "vendor".into(), place: FlashPlace::Logical, pick: Pick::Current }]);
@@ -546,12 +556,15 @@ mod tests {
         ];
         app.install(Event::Image { kind, size: 201_326_592, partitions }, 0);
         assert_eq!(choice(&app).partition, Some(1), "the likeliest of those it fits in");
+        tap_at(&mut app, &f, &i, Action::ChoosePartition, 1000);
         let chosen: Vec<Action> = app.frame(&f, &i).hits.iter().map(|h| h.action).filter(|a| matches!(a, Action::FlashPartition(_))).collect();
         assert_eq!(chosen, [Action::FlashPartition(1)], "a partition too small for it is not there to tap");
         for small in [0, 2] {
             app.act(Action::FlashPartition(small), 1000);
             assert_eq!(choice(&app).partition, Some(1));
         }
+        assert!(app.confirmed(Confirm::Flash, 1000).is_empty());
+        tap_at(&mut app, &f, &i, Action::FlashPartition(1), 1000);
         assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "boot".into(), place: FlashPlace::Slotted, pick: Pick::Current }]);
     }
 
@@ -604,14 +617,18 @@ mod tests {
         let names: Vec<String> = (0..48).map(|k| format!("part{k}")).collect();
         let partitions: Vec<FlashCandidate> = names.iter().map(|name| unpointed(name, FlashPlace::Slotted, 64 << 20, true)).collect();
         app.install(Event::Image { kind: ImageKind::Other, size: 24 << 20, partitions }, 0);
-        app.act(Action::FlashPartition(47), 1000);
         let screen = app.theme().m.h;
         let frame = app.frame(&f, &i);
         assert!(frame.canvas.h > screen * 3, "{} rows take more than three screens of {screen}", names.len());
         let ends: Vec<f32> = frame.hits.iter().map(|h| h.rect.y + h.rect.h).collect();
-        assert_eq!(frame.hits.len(), 48 + 3 + 1, "each partition, the slots to pick and the track to swipe");
+        assert_eq!(frame.hits.len(), 48, "the selector cannot confirm a write");
         assert!(ends.iter().all(|&end| end <= frame.canvas.h as f32), "all of it is on the page: {ends:?} of {}", frame.canvas.h);
+        assert_eq!(frame.hits.last().map(|h| h.action), Some(Action::FlashPartition(47)));
+        app.act(Action::FlashPartition(47), 1000);
+        let frame = app.frame(&f, &i);
+        assert_eq!(frame.hits.len(), 5, "one target, three slots and one fresh confirmation");
         assert_eq!(frame.hits.last().map(|h| h.action), Some(Action::Confirm(Confirm::Flash)));
+        assert_eq!(frame.canvas.h, screen);
     }
 
     #[test]
@@ -873,5 +890,77 @@ mod tests {
         app.frame(&f, &i);
         assert_eq!(app.key(Key::Back, 12000), vec![Effect::Cancel], "leaving ends rescue");
         assert_eq!(app.state.install, Install::Ending);
+    }
+
+    #[test]
+    fn install_groups_four_sources_then_options_and_only_supported_phones_offer_recovery() {
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::A), ..info() });
+        let mut app = opened(Screen::Install, &f, &i);
+        app.state.data = Data::Open;
+        app.set_update(Standing::Writing);
+        for separate in [false, true] {
+            app.state.recovery_partitions = separate;
+            app.refresh();
+            let mut want = vec![
+                Action::Open(Screen::Choose(Place::Storage)), Action::Open(Screen::Choose(Place::UsbDrive)),
+                Action::Sideload, Action::BrowseDownloads, Action::Toggle(Switch::Signature),
+            ];
+            if separate {
+                want.push(Action::Toggle(Switch::KeepRecovery));
+            }
+            want.push(Action::RebootOnce);
+            assert_eq!(app.frame(&f, &i).hits.iter().map(|h| h.action).collect::<Vec<_>>(), want);
+        }
+        tap(&mut app, &f, &i, Action::RebootOnce);
+        assert!(app.state.reboot_once);
+        tap(&mut app, &f, &i, Action::BrowseDownloads);
+        app.set_place(Place::Storage, DOWNLOADS.into(), Ok(vec![entry("file.zip", FileKind::File)]), LISTED);
+        tap(&mut app, &f, &i, Action::ChooseEntry(0));
+        app.install(Event::Ready { version: None, wipe: false }, 0);
+        assert!(app.state.reboot_once);
+        assert_eq!(app.frame(&f, &i).hits.iter().map(|h| h.action).collect::<Vec<_>>(), [Action::Confirm(Confirm::Install)]);
+        assert!(app.confirmed(Confirm::InstallWipe, 1000).is_empty());
+        assert_eq!(app.back(1000), [Effect::Cancel]);
+        assert!(!app.state.reboot_once);
+    }
+
+    #[test]
+    fn image_buttons_share_a_row_and_their_meaning_follows_the_real_slot() {
+        let f = fonts();
+        for current in [Slot::A, Slot::B] {
+            let i = DeviceInfo { slot: Some(current), ..info() };
+            let mut app = opened(Screen::Install, &f, &i);
+            app.install_file(Place::Storage, "folder/boot.img".into(), 96_000_000, 0);
+            let kind = ImageKind::Boot { kernel: true, ramdisk: skyward_install::Ramdisk::Generic };
+            app.install(Event::Image { kind, size: 96_000_000, partitions: slotted(&["boot", "recovery"]) }, 0);
+            assert_eq!(app.state.package_name.as_deref(), Some("boot.img"));
+            let buttons: Vec<_> = app.frame(&f, &i).hits.iter().filter(|h| matches!(h.action, Action::FlashSlots(_))).collect();
+            assert_eq!(buttons.len(), 3);
+            assert!(buttons.windows(2).all(|p| p[0].rect.y == p[1].rect.y && p[0].rect.x + p[0].rect.w < p[1].rect.x));
+            tap_at(&mut app, &f, &i, Action::FlashSlots(Pick::Both), 1000);
+            tap_at(&mut app, &f, &i, Action::ChoosePartition, 1100);
+            assert!(app.confirmed(Confirm::Flash, 1100).is_empty());
+            tap_at(&mut app, &f, &i, Action::FlashPartition(1), 1200);
+            assert_eq!(choice(&app).pick, Pick::Current);
+            tap_at(&mut app, &f, &i, Action::FlashSlots(Pick::Other), 1300);
+            assert_eq!(choice(&app).pick.slots(FlashPlace::Slotted, current), [current.other()]);
+            assert_eq!(swipe_at(&mut app, &f, &i, Confirm::Flash, 1400),
+                [Effect::Flash { partition: "recovery".into(), place: FlashPlace::Slotted, pick: Pick::Other }]);
+        }
+    }
+
+    #[test]
+    fn advanced_shortcuts_reuse_the_existing_screens_in_three_groups() {
+        let (f, i) = (fonts(), DeviceInfo { slot: Some(Slot::B), ..info() });
+        let mut app = opened(Screen::Advanced, &f, &i);
+        let tools = [Screen::Files, Screen::Terminal, Screen::Logs, Screen::Slot, Screen::Update, Screen::Mount,
+            Screen::Filesystems, Screen::Relabel];
+        let frame = app.frame(&f, &i);
+        assert_eq!(frame.hits.iter().map(|h| h.action).collect::<Vec<_>>(), tools.map(Action::Open));
+        for n in [3, 6] {
+            let prev = frame.hits[n - 1].rect;
+            assert!(frame.hits[n].rect.y > prev.y + prev.h);
+        }
+        assert_eq!(tap(&mut app, &f, &i, Action::Open(Screen::Mount)), [Effect::ReadMounts]);
     }
 }

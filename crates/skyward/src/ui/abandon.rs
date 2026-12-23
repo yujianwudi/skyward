@@ -54,7 +54,8 @@ impl Pages<'_> {
         let slots = skyward_vab::boot::observation();
         self.app.set_boot_slots(slots.as_ref().map(|(slots, _)| *slots).map_err(|e| format!("{e:#}")));
         let boot = slots.ok().and_then(|(s, merge)| merge.map(|m| (s, m)));
-        let request_ticket = matches!(self.app.screen(), Screen::Update | Screen::AbandonUpdate);
+        let request_ticket = matches!(self.app.screen(), Screen::Update | Screen::AbandonUpdate)
+            || self.app.screen() == Screen::Installing && self.app.state.install_conflict();
         let checked = skyward_vab::review_update(current, request_ticket, boot);
         let mut view = checked.unwrap_or_else(|e| {
             eprintln!("OTA status not confirmed: {e:#}");
@@ -63,7 +64,7 @@ impl Pages<'_> {
         // Never replace a ticket under an in-progress swipe, even when
         // both updates have the same coarse phase and target slot.
         if view.ticket.is_some() {
-            if self.app.screen() == Screen::AbandonUpdate && previous.is_some() && previous != view.ticket {
+            if self.app.confirming_abandon() && previous.is_some() && previous != view.ticket {
                 view.abandon = Abandon::Unknown;
             } else if self.abandonment.overwritten {
                 view.abandon = Abandon::UnsafeSlot;
@@ -96,7 +97,7 @@ impl Pages<'_> {
             };
             self.app.abandon_finished(shown);
         } else {
-            if view.abandon == Abandon::Ready && self.app.screen() == Screen::AbandonUpdate {
+            if view.abandon == Abandon::Ready && self.app.confirming_abandon() {
                 self.abandonment.ticket = view.ticket;
             }
             // Within this session we know this cancellation actually completed.
@@ -134,9 +135,9 @@ impl Pages<'_> {
         }
     }
 
-    pub(super) fn abandon_told(&mut self) {
-        let Some(job) = &self.abandonment.job else { return };
-        let Some(result) = job.events().into_iter().next() else { return };
+    pub(super) fn abandon_told(&mut self, now: u64) -> Result<()> {
+        let Some(job) = &self.abandonment.job else { return Ok(()) };
+        let Some(result) = job.events().into_iter().next() else { return Ok(()) };
         self.abandonment.job = None;
         let outcome = result.unwrap_or_else(|e| {
             eprintln!("OTA cancellation not confirmed: {e:#}");
@@ -144,5 +145,13 @@ impl Pages<'_> {
         });
         eprintln!("OTA cancellation: {outcome:?}");
         self.read_update(Some(outcome));
+        // Re-open only on the originating installer, after the second
+        // read has attested the outcome. No Install/Flash command here.
+        if self.info.snapshot == SnapshotState::None
+            && let Some(effect) = self.app.resume_after_abandon()
+        {
+            self.carry_out(vec![effect], now)?;
+        }
+        Ok(())
     }
 }

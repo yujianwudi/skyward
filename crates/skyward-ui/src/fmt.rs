@@ -1595,11 +1595,11 @@ mod tests {
         assert_eq!(refusal(HANS, &Refusal::Battery { level: 12, charging: true }, "ishtar", pc, china()), "电量仅剩 12%，请充电至 15% 以上后重试。");
         assert_eq!(
             refusal(HANS, &Refusal::Pending(SnapshotState::Snapshotted), "ishtar", pc, china()),
-            "系统更新尚未完成。请在「高级 > 系统更新」中查看状态后再重试。"
+            "系统更新尚未完成。请在「高级工具 > OTA 快照管理」中查看状态后再重试。"
         );
         assert_eq!(
             refusal(Lang::En, &Refusal::Pending(SnapshotState::Snapshotted), "ishtar", pc, china()),
-            "System update incomplete. Check the status in Advanced > System update before trying again."
+            "System update incomplete. Check the status in Advanced tools > OTA snapshots before trying again."
         );
         assert_eq!(failure(HANS, &Failure::Engine(26), pc), ("更新包签名验证失败，请发送官方更新包。".into(), Some("错误代码：26".into())));
         assert_eq!(failure(Lang::Hant, &Failure::Engine(26), pc), ("更新檔簽章驗證失敗，請傳送官方更新檔。".into(), Some("錯誤代碼：26".into())));

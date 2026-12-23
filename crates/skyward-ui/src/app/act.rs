@@ -13,14 +13,26 @@ impl App {
         match action {
             Action::Open(Screen::Update) if self.screen() == Screen::Installing => return self.review_update(),
             Action::Open(Screen::AbandonUpdate) => {
-                if self.screen() == Screen::Update && self.state.can_abandon() {
+                if (self.screen() == Screen::Update || self.screen() == Screen::Installing && self.state.install_conflict())
+                    && self.state.can_abandon()
+                {
                     // Do not draw a live track until this read confirms the grant.
                     self.state.abandon = Abandon::Unknown;
-                    self.open(Screen::AbandonUpdate);
+                    if self.screen() == Screen::Installing {
+                        self.state.install_details = false;
+                        self.state.inline_abandon = true;
+                        self.state.confirm = 0.0;
+                        self.refresh();
+                    } else {
+                        self.open(Screen::AbandonUpdate);
+                    }
                     return vec![Effect::ReadUpdate];
                 }
             }
             Action::Open(s) => {
+                if s == Screen::Update {
+                    self.state.snapshot_tools = self.screen() == Screen::Advanced;
+                }
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
                     // page easing there for the keys gets there at once.
@@ -153,33 +165,48 @@ impl App {
                 _ => self.say(l.pick(INSTALL_UNFINISHED), now),
             },
             Action::BrowseDownloads => {
-                if self.screen() == Screen::Install && self.state.data.storage_open() {
+                if self.screen() == Screen::Install {
+                    if !self.state.data.storage_open() {
+                        self.open(Screen::Decrypt);
+                        return self.arrive_at(Screen::Decrypt);
+                    }
                     self.open(Screen::Choose(Place::Storage));
                     return vec![Effect::ReadPlace(Place::Storage, DOWNLOADS.into())];
                 }
             }
             Action::RebootOnce => {
-                if self.screen() == Screen::Installing && self.state.can_offer_reboot() {
+                if self.screen() == Screen::Install {
                     self.state.reboot_once = !self.state.reboot_once;
                     self.refresh();
                 }
             }
+            Action::ChoosePartition => {
+                if let Install::Choosing(choice) = &mut self.state.install && choice.partitions.len() > 1 {
+                    choice.selecting = true;
+                    self.state.confirm = 0.0;
+                    self.refresh();
+                }
+            }
             Action::FlashPartition(k) => {
-                if let Install::Choosing(choice) = &mut self.state.install
+                if let Install::Choosing(choice) = &mut self.state.install && choice.selecting
                     && choice.partitions.get(k).is_some_and(|p| p.fits)
                 {
                     if choice.partition != Some(k) {
                         choice.pick = Pick::Current;
                     }
                     choice.partition = Some(k);
+                    choice.selecting = false;
+                    self.state.confirm = 0.0;
+                    *self.top_mut() = (Screen::Installing, 0.0, Focus::Unset);
                     self.refresh();
                 }
             }
             Action::FlashSlots(pick) => {
                 if let Install::Choosing(choice) = &mut self.state.install
-                    && choice.chosen().is_some_and(|target| target.place == FlashPlace::Slotted)
+                    && !choice.selecting && choice.chosen().is_some_and(|target| target.place == FlashPlace::Slotted)
                 {
                     choice.pick = pick;
+                    self.state.confirm = 0.0;
                     self.refresh();
                 }
             }
@@ -614,8 +641,15 @@ impl App {
                 self.state.adding.as_mut().expect("the protections open on the page that adds a network").choosing = false;
                 self.refresh();
             }
+            Action::InstallDetails => {
+                if self.screen() == Screen::Installing && self.state.install_conflict() {
+                    self.state.install_details = !self.state.install_details;
+                    self.refresh();
+                    return vec![Effect::ReadUpdate];
+                }
+            }
             Action::RefreshUpdate => {
-                if self.screen() == Screen::Update {
+                if self.screen() == Screen::Update || self.screen() == Screen::Installing && self.state.install_conflict() {
                     return vec![Effect::RefreshUpdate];
                 }
             }
@@ -657,24 +691,18 @@ impl App {
                     return vec![Effect::StopDownload];
                 }
             }
-            Action::InstallDownloaded => {
-                if self.screen() == Screen::Update && self.state.can_start_update() && self.state.retry_package.is_none()
+            Action::InstallDownloaded | Action::ReviewDownloaded => {
+                let allowed = match action {
+                    Action::ReviewDownloaded => !self.state.update_busy() && self.state.data.storage_open(),
+                    _ => self.state.can_start_update(),
+                };
+                if self.screen() == Screen::Update && allowed && self.state.retry_package.is_none()
                     && let (Some(release), Have::Whole(size)) = (self.state.newest(), self.state.have)
                 {
                     return self.install_file(Place::Storage, format!("{DOWNLOADS}/{}", release.name), size, now);
                 }
             }
-            Action::RetryUpdate => {
-                if self.screen() == Screen::Update && self.state.can_start_update() && self.state.retry_available()
-                    && let Some((path, size)) = self.state.retry_package.clone()
-                {
-                    return match self.state.source {
-                        Source::File(place) => self.install_file(place, path, size, now),
-                        Source::Opened { .. } => self.install_opened(path, size, now),
-                        _ => Vec::new(),
-                    };
-                }
-            }
+            Action::RetryUpdate => return self.recheck_file().into_iter().collect(),
             // Asking takes a network, which the WLAN page joins.
             Action::CheckSkyward => {
                 if !self.state.online() {
@@ -915,7 +943,9 @@ impl App {
                 }
             }
             Confirm::Install | Confirm::InstallWipe => {
-                if let Install::Confirming { version, .. } = &self.state.install {
+                if let Install::Confirming { version, wipe } = &self.state.install
+                    && *wipe == (which == Confirm::InstallWipe)
+                {
                     self.state.install = Install::Updating { version: version.clone(), stage: None, overwriting: false };
                     fx.push(Effect::Install);
                     self.refresh();
@@ -983,8 +1013,13 @@ impl App {
                 }
             }
             Confirm::AbandonUpdate => {
-                if self.screen() == Screen::AbandonUpdate && self.state.can_abandon() {
-                    fx.extend(self.back(now));
+                if self.confirming_abandon() && self.state.can_abandon() {
+                    if self.state.inline_abandon {
+                        self.state.inline_abandon = false;
+                        self.state.confirm = 0.0;
+                    } else {
+                        fx.extend(self.back(now));
+                    }
                     self.state.abandon = Abandon::Hidden;
                     self.state.abandoning = true;
                     self.refresh();
@@ -1020,7 +1055,7 @@ impl App {
                 }
             }
             Confirm::Flash => {
-                if let Install::Choosing(choice) = &self.state.install
+                if let Install::Choosing(choice) = &self.state.install && !choice.selecting
                     && let Some(FlashTarget { name, place, .. }) = choice.chosen().cloned()
                 {
                     fx.push(Effect::Flash { partition: name.clone(), place, pick: choice.pick });

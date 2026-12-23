@@ -79,7 +79,13 @@ impl Installer {
     /// Install the file at `path`, from a thread of its own; `detach` and
     /// `options` as for [`Installer::start`].
     pub fn open(path: PathBuf, detach: Detach, options: Options) -> Result<Installer> {
-        Installer::spawn(Origin::File, detach, options, move |ctx| run_file(ctx, &path))
+        Installer::spawn(Origin::File, detach, options, move |ctx| run_file(ctx, &path, None))
+    }
+
+    /// Reopen an interrupted selection as a new interactive file install.
+    /// Origin::File always stops at confirmation; never replay an install command.
+    pub fn recheck(path: PathBuf, expected: fuse::FileStamp, detach: Detach, options: Options) -> Result<Installer> {
+        Installer::spawn(Origin::File, detach, options, move |ctx| run_file(ctx, &path, Some(expected)))
     }
 
     /// Install the package the system asked for, from a thread of its own,
@@ -89,7 +95,7 @@ impl Installer {
     /// `detach` and `options` as for [`Installer::start`].
     pub fn asked(package: Asked, retry: bool, detach: Detach, options: Options) -> Result<Installer> {
         Installer::spawn(Origin::Asked { retry }, detach, options, move |ctx| match &package {
-            Asked::File(path) => run_file(ctx, path),
+            Asked::File(path) => run_file(ctx, path, None),
             Asked::Mapped(map) => run_mapped(ctx, map),
         })
     }
@@ -276,13 +282,21 @@ fn receive(ctx: &mut Context, mut conn: Connection<Endpoints>, offer: Offer, res
 }
 
 /// Install the file at `path`, read where it is.
-fn run_file(ctx: &mut Context, path: &Path) -> Outcome {
+fn run_file(ctx: &mut Context, path: &Path, expected: Option<fuse::FileStamp>) -> Outcome {
     let (file, offer) = match LocalFile::open(path) {
         Ok(opened) => opened,
         Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
     };
     match file.stamp() {
-        Ok(stamp) => ctx.local = Some((path.to_owned(), stamp)),
+        Ok(stamp) => {
+            if expected.as_ref().is_some_and(|old| *old != stamp) {
+                return Outcome::Failed(Failure::Changed);
+            }
+            if ctx.origin == Origin::File {
+                ctx.send(Event::LocalFile(stamp.clone()));
+            }
+            ctx.local = Some((path.to_owned(), stamp));
+        }
         Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
     }
     let _ = kmsg(&format!("install: {}, {} bytes", path.display(), offer.size));

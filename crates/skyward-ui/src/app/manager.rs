@@ -440,6 +440,10 @@ impl App {
         // A newly inserted drive may have a different ROM at the same path.
         if matches!(self.state.source, Source::File(Place::UsbDrive) | Source::Opened { drive: true }) {
             self.state.retry_package = None;
+            self.state.retry_stamp = None;
+            if self.state.inline_abandon {
+                self.close_abandon();
+            }
         }
         self.state.usb_drive = drive;
         self.state.drive = Folder::new("");
@@ -1342,8 +1346,11 @@ mod tests {
     fn offline_downloads_use_the_picker_and_ignore_partial_files() {
         let (f, i) = (fonts(), info());
         let mut app = opened(Screen::Install, &f, &i);
-        assert!(app.act(Action::BrowseDownloads, 0).is_empty());
-        app.state.data = Data::Open;
+        assert_eq!(tap(&mut app, &f, &i, Action::BrowseDownloads), [Effect::OpenData]);
+        assert_eq!(app.screen(), Screen::Decrypt);
+        app.data_waiting(None);
+        app.act(Action::Skip, 0);
+        assert_eq!(app.screen(), Screen::Install);
         app.refresh();
         assert_eq!(tap(&mut app, &f, &i, Action::BrowseDownloads), [Effect::ReadPlace(Place::Storage, DOWNLOADS.into())]);
         let files = vec![entry("rom.zip.part", FileKind::File), entry("rom.zip", FileKind::File)];
