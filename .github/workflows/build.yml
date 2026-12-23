@@ -1,83 +1,126 @@
-name: Build
+name: 构建 Skyward Recovery
+run-name: >-
+  Skyward · ${{
+    github.event_name == 'workflow_dispatch' && format('{0} · {1}', inputs.device, inputs.track)
+    || github.ref_type == 'tag' && github.ref_name
+    || '六款机型 · 正式版 + Beta'
+  }} · #${{ github.run_number }}
 
-# Every push is linted and tested, and the recovery is built for every
-# device in devices/, each image zipped. A tag starting with v publishes
-# those zips as a release, each shown as the phone it is for. Run by hand,
-# it can build for one device alone.
 on:
   push:
-    branches: ["**"]
-    tags: ["v*"]
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       device:
-        description: The codename of the one device to build for; every device when empty
-        required: false
-        default: ""
+        description: 机型（默认构建六款适配机型，其他上游机型可单选）
+        type: choice
+        required: true
+        default: 全部适配机型
+        options:
+          - 全部适配机型
+          - 小米 18 Pro Max
+          - 小米 18 Pro
+          - 小米 18
+          - REDMI K100 Pro Max
+          - 小米 17 Ultra
+          - 小米 14
+          - 小米 13
+          - 小米 13 Pro
+          - 小米 13 Ultra
+          - 小米 14 Pro
+          - 小米 14 Ultra
+          - 小米 15
+          - 小米 15 Pro
+          - 小米 15 Ultra
+          - 小米 17
+          - 小米 17 Pro
+          - 小米 17 Pro Max
+          - 小米 17 Max
+          - REDMI K60 Pro
+          - REDMI K80
+          - REDMI K80 Pro
+          - REDMI K90
+          - REDMI K90 Pro Max
+          - REDMI K90 Ultra
+          - REDMI K100 Pro
+      track:
+        description: 原厂底包渠道（全部渠道只构建已收录的组合）
+        type: choice
+        required: true
+        default: 全部渠道
+        options: [全部渠道, 正式版, Beta]
 
 permissions:
   contents: read
 
+# Only supersede an older automatic build of main, never a manual build or release.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  group: skyward-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # A release goes by its tag to whoever downloads it, and a build by the
-  # version built into it, which is what it holds against the newest
-  # release's tag when it looks for an update: a tag naming another
-  # version than the one built would have every phone find an update in
-  # the very build it runs. Such a tag publishes nothing.
-  tag:
-    name: Check that the tag names the version built
-    if: github.ref_type == 'tag'
+  plan:
+    name: 核对机型与底包
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
-      - name: Hold the tag against the workspace's version
+        with:
+          persist-credentials: false
+      - id: plan
+        name: 按已收录的版本生成构建清单
+        env:
+          DEVICE: ${{ inputs.device || '全部适配机型' }}
+          TRACK: ${{ inputs.track || '全部渠道' }}
+          TAG: ${{ github.event_name == 'push' && github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::the tag is $GITHUB_REF_NAME, and the workspace builds version $version"
-            exit 1
-          fi
+          matrix=$(python3 scripts/ci_matrix.py --device "$DEVICE" --track "$TRACK" --tag "$TAG")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
 
   check:
-    name: Lint and test
+    name: 代码检查与测试
+    needs: plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Lint what runs on the computer
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - name: Test
-        run: cargo test --locked --workspace
-      - name: Test device profiles and OTA layout
+      - name: 验证机型、构建清单和 OTA 布局
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
-      - name: Lint what runs on the phone
+      - name: 检查主机端代码
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: 运行 Rust 测试
+        run: cargo test --locked --workspace
+      - name: 检查 Android ARM64 代码
         run: cargo ndk -t arm64-v8a --platform 30 clippy --locked --workspace --all-targets -- -D warnings
 
   tools:
-    name: Build the recovery service and the packer
+    name: 编译 Recovery 和打包工具
+    needs: plan
     runs-on: ubuntu-24.04
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/setup
-      - name: Build the recovery service for the phone
+      - name: 编译手机端 Recovery
         run: cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward
-      # It runs as a second system's first program, before any library is
-      # there to load.
-      - name: Build the second system's first program, static
+      - name: 静态编译第二系统的启动程序
         env:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo ndk -t arm64-v8a --platform 30 build --locked --release -p skyward-system-init --target-dir target/system-init
-      - name: Build the packer
-        run: cargo build --locked --release -p skyward-pack
-      - name: Gather them
+      - name: 编译并整理打包工具
         run: |
+          cargo build --locked --release -p skyward-pack
           mkdir tools
           cp target/aarch64-linux-android/release/skyward target/release/skyward-pack tools/
           cp target/system-init/aarch64-linux-android/release/system-init tools/
@@ -88,119 +131,108 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  devices:
-    name: List the devices
-    runs-on: ubuntu-24.04
-    outputs:
-      devices: ${{ steps.list.outputs.devices }}
-    steps:
-      - uses: actions/checkout@v7
-      - id: list
-        env:
-          DEVICE: ${{ inputs.device }}
-        run: |
-          if [ -n "$DEVICE" ]; then
-            test -f "devices/$DEVICE.toml"
-            echo "devices=$(jq -nc --arg device "$DEVICE" '[$device]')" >> "$GITHUB_OUTPUT"
-          else
-            echo "devices=$(basename -s .toml devices/*.toml | jq -R . | jq -sc .)" >> "$GITHUB_OUTPUT"
-          fi
-
   recovery:
-    name: Recovery for ${{ matrix.device }}
-    needs: [tools, devices]
+    name: ${{ matrix.name }} · ${{ matrix.label }} · ${{ matrix.version }}
+    needs: [plan, check, tools]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        device: ${{ fromJSON(needs.devices.outputs.devices) }}
+      max-parallel: 5
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      DEVICE: ${{ matrix.device }}
+      TRACK: ${{ matrix.track }}
+      FIRMWARE: ${{ matrix.firmware }}
+      PARTITION: ${{ matrix.partition }}
+      STOCK: ${{ matrix.version }}
+      DIGEST: ${{ matrix.digest }}
+      MODEL: ${{ matrix.model }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: tools
           path: tools
-      - name: Make the tools runnable
+      - name: 准备打包工具
         run: chmod +x tools/skyward tools/skyward-pack
-      - name: Read the stock build the recovery is made on
-        id: stock
-        env:
-          DEVICE: ${{ matrix.device }}
-        run: /usr/bin/python3 scripts/device_image.py info --device "$DEVICE" >> "$GITHUB_OUTPUT"
-      - name: Install the vendor ramdisk codec
-        if: steps.stock.outputs.partition == 'vendor_boot'
+      - name: 安装 vendor_boot 压缩依赖
+        if: matrix.partition == 'vendor_boot'
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-lz4
-      - name: Restore the stock image
+          sudo apt-get -o Acquire::Retries=3 update
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-lz4
+      - name: 恢复原厂分区缓存
         id: cache
         uses: actions/cache@v6
         with:
           path: stock/stock.img
-          key: stock-image-${{ steps.stock.outputs.partition }}-${{ steps.stock.outputs.recovery }}
-      # Only what the selected partition takes is read of the package,
-      # which is several gigabytes in all.
-      - name: Take the correct partition out of the stock package
+          key: stock-image-${{ matrix.partition }}-${{ matrix.digest }}
+      - name: 从原厂 OTA 提取匹配分区
         if: steps.cache.outputs.cache-hit != 'true'
-        env:
-          DEVICE: ${{ matrix.device }}
-        run: /usr/bin/python3 scripts/device_image.py fetch --device "$DEVICE"
-      - name: Check the stock image
-        env:
-          RECOVERY: ${{ steps.stock.outputs.recovery }}
-        run: echo "$RECOVERY  stock/stock.img" | sha256sum --check
-      - name: Pack the recovery
+        run: /usr/bin/python3 scripts/device_image.py fetch --device "$DEVICE" --track "$TRACK" --firmware "$FIRMWARE"
+      - name: 核验原厂分区并打包镜像
         id: pack
-        env:
-          DEVICE: ${{ matrix.device }}
-          STOCK: ${{ steps.stock.outputs.version }}
-          PARTITION: ${{ steps.stock.outputs.partition }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then version="$GITHUB_REF_NAME"; else version="${GITHUB_SHA::7}"; fi
-          name="skyward-$version-$DEVICE-$STOCK"
-          if [ "$PARTITION" = vendor_boot ]; then name="$name-vendor_boot"; fi
-          /usr/bin/python3 scripts/device_image.py pack --device "$DEVICE" --out "out/$name.img"
+          echo "$DIGEST  stock/stock.img" | sha256sum --check
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_TYPE" == tag ]]; then
+            # Release names are parsed by Skyward's updater.
+            name="skyward-$GITHUB_REF_NAME-$DEVICE-$STOCK"
+            if [[ "$PARTITION" == vendor_boot ]]; then name="$name-vendor_boot"; fi
+          else
+            name="Skyward-$MODEL-$TRACK-$STOCK-$PARTITION-${GITHUB_SHA::7}"
+          fi
+          /usr/bin/python3 scripts/device_image.py pack --device "$DEVICE" --track "$TRACK" \
+            --firmware "$FIRMWARE" --out "out/$name.img"
           echo "name=$name" >> "$GITHUB_OUTPUT"
-      # The image is the whole partition, flashed as it is, and most of it
-      # is the room the recovery leaves empty; it is handed out zipped.
-      - name: Zip the image
+      - name: 压缩并检查单镜像 ZIP
         working-directory: out
         env:
           NAME: ${{ steps.pack.outputs.name }}
-        run: zip -9 "$NAME.zip" "$NAME.img"
-      # The artifact takes the zip's name.
-      - uses: actions/upload-artifact@v7
+        run: |
+          zip -q -9 "$NAME.zip" "$NAME.img"
+          unzip -tq "$NAME.zip"
+          test "$(unzip -Z1 "$NAME.zip")" = "$NAME.img"
+      - id: upload
+        name: 上传镜像
+        uses: actions/upload-artifact@v7
         with:
           path: out/${{ steps.pack.outputs.name }}.zip
           archive: false
           if-no-files-found: error
           retention-days: 7
+      - name: 写入下载入口和 ZIP 校验值
+        env:
+          NAME: ${{ steps.pack.outputs.name }}
+          URL: ${{ steps.upload.outputs.artifact-url }}
+        run: |
+          digest=$(sha256sum "out/$NAME.zip" | cut -d' ' -f1)
+          printf '### [%s.zip](%s)\n\n目标分区：`%s`  \nSHA-256：`%s`\n' "$NAME" "$URL" "$PARTITION" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
+  # An explicit version tag still publishes the full upstream default set.
   release:
-    name: Publish the release
-    if: github.ref_type == 'tag'
-    needs: [tag, check, recovery]
+    name: 发布版本标签
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: recovery
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
-      # The devices' configurations say which phone each zip is for.
       - uses: actions/checkout@v7
-      # Each artifact is a zip, which the download keeps whole under its
-      # name, as it is handed out.
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           pattern: skyward-*
           path: images
           merge-multiple: true
           skip-decompress: true
-      - name: Sum the zips
+      - name: 生成发行版校验清单
         working-directory: images
         run: sha256sum -- *.zip > SHA256SUMS
-      # Each zip shows on the release as the phone it is for, its model and
-      # then its codename, which is how people look for theirs; a device
-      # whose zip is missing stops the release.
-      - name: Publish the release
+      - name: 核对全部发行文件并发布
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -209,7 +241,8 @@ jobs:
           for config in devices/*.toml; do
             device=$(basename "$config" .toml)
             model=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["device"]["model"])' "$config")
-            zip=$(ls images/skyward-"$GITHUB_REF_NAME"-"$device"-*.zip)
-            zips+=("$zip#$model ($device)")
+            matches=(images/skyward-"$GITHUB_REF_NAME"-"$device"-*.zip)
+            test "${#matches[@]}" -eq 1 && test -f "${matches[0]}" || exit 1
+            zips+=("${matches[0]}#$model ($device)")
           done
-          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes "${zips[@]}" images/SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes "${zips[@]}" images/SHA256SUMS
