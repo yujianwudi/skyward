@@ -19,6 +19,21 @@ class BuildPlan(unittest.TestCase):
             self.assertEqual((j["version"], j["firmware"], j["partition"], j["digest"]),
                              (pin["version"], pin["version"], pin["partition"], pin["sha256"]))
 
+    def test_both_readmes_match_current_firmware_and_partitions(self):
+        rows = matrix.builds()
+        for doc in ("README.md", "README.en.md"):
+            with self.subTest(doc=doc):
+                text = (catalog.ROOT / doc).read_text(encoding="utf-8")
+                expected = {}
+                for row in rows:
+                    name = row["name"] if doc == "README.md" else row["name"].replace("小米", "Xiaomi")
+                    values = expected.setdefault(name, ["—", "—", f"`{row['partition']}`"])
+                    values[0 if row["track"] == "stable" else 1] = row["version"]
+                table = [line for line in text.splitlines()
+                         if line.startswith("| ") and line.endswith(("`recovery` |", "`vendor_boot` |"))]
+                self.assertCountEqual(table, ["| " + " | ".join([name, *items]) + " |"
+                                              for name, items in expected.items()])
+
     def test_manual_selection_uses_names_and_never_falls_back(self):
         self.assertEqual(len(matrix.builds(track="正式版")), 6)
         self.assertEqual(len(matrix.builds(track="Beta")), 4)
