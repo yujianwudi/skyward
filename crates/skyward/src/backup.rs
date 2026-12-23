@@ -371,7 +371,7 @@ fn free_bytes(path: &Path) -> Result<u64> {
 /// The slot's partitions in super are read or written whole only while no
 /// update is changing them.
 fn no_update() -> Result<()> {
-    let state = skyward_vab::snapshot_state()?;
+    let state = skyward_vab::boot::install_phase()?;
     if state != SnapshotState::None {
         return Err(Refusal::Update(state).into());
     }

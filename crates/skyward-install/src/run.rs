@@ -113,7 +113,7 @@ impl Installer {
         let shared = Arc::new(Shared::default());
         let theirs = shared.clone();
         let worker = Worker::start("installer", move |events| {
-            let mut ctx = Context { events, commands: command_rx, shared: theirs, detach: Some(detach), options, origin };
+            let mut ctx = Context { events, commands: command_rx, shared: theirs, detach: Some(detach), options, origin, local: None };
             let outcome = work(&mut ctx);
             let _ = kmsg(&format!("install: {outcome:?}"));
             ctx.send(Event::Finished(outcome));
@@ -187,9 +187,16 @@ struct Context {
     detach: Option<Detach>,
     options: Options,
     origin: Origin,
+    local: Option<(PathBuf, fuse::FileStamp)>,
 }
 
 impl Context {
+    fn changed(&self) -> Option<Done> {
+        self.local.as_ref().and_then(|(path, stamp)| {
+            (!stamp.matches(path)).then_some(Done::Decided(Outcome::Failed(Failure::Changed)))
+        })
+    }
+
     fn send(&self, event: Event) {
         self.events.tell(event);
     }
@@ -274,6 +281,10 @@ fn run_file(ctx: &mut Context, path: &Path) -> Outcome {
         Ok(opened) => opened,
         Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
     };
+    match file.stamp() {
+        Ok(stamp) => ctx.local = Some((path.to_owned(), stamp)),
+        Err(e) => return Outcome::Failed(Failure::Unreadable(format!("{e:#}"))),
+    }
     let _ = kmsg(&format!("install: {}, {} bytes", path.display(), offer.size));
     serve_local(ctx, file, offer, path, path.file_name().and_then(|name| name.to_str()))
 }
@@ -449,6 +460,20 @@ fn install<S>(ctx: &mut Context, mount: &Mount<S>, size: u64, file_name: Option<
     }
 }
 
+// Read exactly the same state as the on-device review, including the
+// bootloader and deferred COW inventory. A failed read is never success.
+fn install_phase() -> SnapshotState {
+    skyward_vab::boot::install_phase().unwrap_or_else(|e| {
+        let _ = kmsg(&format!("install: update status unavailable: {e:#}"));
+        SnapshotState::Unknown
+    })
+}
+
+fn pending() -> Option<Done> {
+    let state = install_phase();
+    (state != SnapshotState::None).then_some(Done::Decided(Outcome::Refused(Refusal::Pending(state))))
+}
+
 /// Install the system in the package beside the installed one, once the
 /// user has picked how much room its root takes: its root goes into the
 /// data partition, which has to be open, and nothing of the installed
@@ -461,7 +486,7 @@ fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) 
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return refused(refusal);
     }
-    let state = skyward_vab::snapshot_state()?;
+    let state = install_phase();
     if state != SnapshotState::None {
         return refused(Refusal::Pending(state));
     }
@@ -488,6 +513,12 @@ fn install_system(ctx: &Context, contents: &skyward_systems::package::Contents) 
         Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
         Ok(other) => bail!("a system waiting for its size was told {other:?}"),
     };
+    if let Some(refusal) = pending() {
+        return Ok(refusal);
+    }
+    if let Some(changed) = ctx.changed() {
+        return Ok(changed);
+    }
     ensure!(sizes.contains(&size), "{size} bytes is not among the sizes offered, {sizes:?}");
     let program = Path::new("/").join(skyward_config::ramdisk::SYSTEM_INIT);
     let program = fs::read(&program).with_context(|| format!("read {}", program.display()))?;
@@ -570,7 +601,7 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
-    let state = skyward_vab::snapshot_state()?;
+    let state = install_phase();
     if state != SnapshotState::None {
         return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(state))));
     }
@@ -587,6 +618,18 @@ fn update_system<S>(ctx: &mut Context, mount: &Mount<S>, update: &Update) -> Res
             Ok(Command::Cancel) | Err(_) => return Ok(Done::Decided(Outcome::Cancelled)),
             Ok(other) => bail!("an update waiting to be agreed to was told {other:?}"),
         }
+    }
+    // A package can sit on the confirmation page indefinitely. Do not
+    // reuse the earlier reading, battery verdict or selected boot slot.
+    if let Some(refusal) = pending() {
+        return Ok(refusal);
+    }
+    ensure!(skyward_vab::current_slot()? == Some(slot), "the installation slot changed");
+    if let Some(refusal) = short_of_charge(ctx.origin)? {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
+    if let Some(changed) = ctx.changed() {
+        return Ok(changed);
     }
     ctx.send(Event::Installing { version });
     let kept = hold(ctx, slot)?;
@@ -727,12 +770,20 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
         })
     });
     let logged = thread::spawn(move || {
+        let mut diagnostic = ota::Diagnostics::default();
+        let started = Instant::now();
         lines(stderr, |line| {
+            let before = diagnostic.cow_open;
+            diagnostic.record(line);
+            if !before && diagnostic.cow_open {
+                log_cow_node(line, started.elapsed().as_millis());
+            }
             if let Some(l) = ota::log(line) {
                 let _ = tx.send(Line::Log(l));
             }
             writeln!(log, "{line}")
-        })
+        })?;
+        Ok::<_, io::Error>(diagnostic)
     });
 
     let total = update.payload_size;
@@ -743,7 +794,7 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
     loop {
         match rx.recv_timeout(PROGRESS_EVERY) {
             Ok(Line::Status(Status::Step(step))) => finishing = step == 2,
-            Ok(Line::Status(Status::Error(code))) => error = Some(code),
+            Ok(Line::Status(Status::Error(code))) => { if code != 0 && error.is_none() { error = Some(code); } }
             Ok(Line::Log(Log::Partition(_))) => partitions += 1,
             Ok(Line::Log(Log::Overwriting)) => ctx.send(Event::Overwriting),
             Ok(Line::Log(Log::Hashing { index, partition })) => verifying = Some((index, partition)),
@@ -767,16 +818,28 @@ fn apply<S>(ctx: &Context, mount: &Mount<S>, update: &Update) -> Result<i32> {
     }
     let ended = child.wait().context("wait for update_engine")?;
     status.join().expect("the status reader does not panic").context("read update_engine's status")?;
-    logged.join().expect("the log reader does not panic").context("read update_engine's log")?;
-    match (ended.code(), error) {
-        (_, Some(code)) => Ok(code),
-        (Some(code), None) => Ok(code),
-        (None, None) => bail!("update_engine was ended by {ended}"),
+    let diagnostic = logged.join().expect("the log reader does not panic").context("read update_engine's log")?;
+    if let Some(issue) = diagnostic.failure(error, ended.code()) {
+        let _ = kmsg(&format!("install: OTA failure {issue:?}"));
+        ctx.send(Event::EngineIssue(issue));
     }
+    ota::outcome_code(error, ended.code()).with_context(|| format!("update_engine was ended by {ended}"))
 }
 
-/// Hand each line of `from` to `each` without its line ending, until the
-/// writer closes it.
+/// Observe the volatile dm number at failure time. Never create a node,
+/// reopen a write target or automatically restart the original update.
+fn log_cow_node(line: &str, ms: u128) {
+    let Some((_, tail)) = line.split_once("/dev/block/dm-") else { return };
+    let Ok(index) = tail.split(|c: char| !c.is_ascii_digit()).next().unwrap_or("").parse::<u32>() else { return };
+    let name = format!("dm-{index}");
+    let sys = format!("/sys/block/{name}");
+    let node = skyward_block::devnum(Path::new("/dev/block").join(&name)).ok();
+    let mapping = std::fs::read_to_string(format!("{sys}/dm/name")).ok();
+    let dev = std::fs::read_to_string(format!("{sys}/dev")).ok();
+    let _ = kmsg(&format!("install: COW open +{ms}ms {name} node={node:?} sysfs={:?} mapping={:?}",
+        dev.as_deref().map(str::trim), mapping.as_deref().map(str::trim)));
+}
+
 fn lines(from: impl Read, mut each: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
     let mut reader = BufReader::new(from);
     let mut line = Vec::new();
@@ -828,8 +891,8 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
     });
     let logical: Vec<String> = rooms.iter().map(|(name, _)| name.clone()).collect();
     let all = image::targets(image.kind, file_name.map(image::named), dir, &logical)?;
-    let state = skyward_vab::snapshot_state()?;
-    let offered: Vec<Target> = all.iter().filter(|t| state == SnapshotState::None || t.place == Place::Slotted).cloned().collect();
+    let state = install_phase();
+    let offered: Vec<Target> = all.iter().filter(|t| image::permitted(t, state)).cloned().collect();
     if offered.is_empty() {
         let refusal = match image.kind {
             _ if !all.is_empty() => Refusal::Pending(state),
@@ -849,9 +912,23 @@ fn flash_image(ctx: &mut Context, image: &Image, file_name: Option<&str>) -> Res
         Ok(other) => bail!("an image waiting for its partition was told {other:?}"),
     };
     let target = &partitions.iter().find(|c| c.target.name == partition).with_context(|| format!("{partition} is not among {partitions:?}"))?.target;
+    let latest = install_phase();
+    if !image::permitted(target, latest) || (latest != state && latest != SnapshotState::None) {
+        return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(latest))));
+    }
+    if let Some(refusal) = short_of_charge(ctx.origin)? {
+        return Ok(Done::Decided(Outcome::Refused(refusal)));
+    }
+    ensure!(skyward_vab::current_slot()? == Some(slot), "image slot changed");
+    if let Some(changed) = ctx.changed() {
+        return Ok(changed);
+    }
     match target.place {
         Place::Slotted => {
             ensure!(!slots.is_empty(), "no slot chosen for {partition}");
+            if latest != SnapshotState::None && slots.as_slice() != [slot] {
+                return Ok(Done::Decided(Outcome::Refused(Refusal::Pending(latest))));
+            }
             if [skyward_systems::store::BOOT, skyward_systems::store::INIT_BOOT].contains(&partition.as_str()) {
                 installed_boot_set()?;
             }
@@ -943,6 +1020,11 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
     if let Some(refusal) = short_of_charge(ctx.origin)? {
         return Ok(Done::Decided(Outcome::Refused(refusal)));
     }
+    // Unlike a recognized image, an unrestricted script has no bounded
+    // write set. Not mapping super is not a substitute for this check.
+    if let Some(refusal) = pending() {
+        return Ok(refusal);
+    }
     if ctx.options.signed {
         match verify_signature(ctx, size)? {
             Verdict::Signed => {}
@@ -966,20 +1048,19 @@ fn run_script(ctx: &mut Context, size: u64) -> Result<Done> {
         }
     }
     let slot = skyward_vab::current_slot()?.context("not an A/B phone")?;
+    if let Some(refusal) = pending() {
+        return Ok(refusal);
+    }
+    if let Some(changed) = ctx.changed() {
+        return Ok(changed);
+    }
     extract_script()?;
     shell_at_sbin()?;
     let kept = hold(ctx, slot)?;
     installed_boot_set()?;
     detach_once(ctx)?;
-    // While an update is in flight, the slot's partitions in super are its
-    // and stay unmapped.
-    let mapped = match skyward_vab::snapshot_state()? {
-        SnapshotState::None => skyward_vab::map_slot(slot)?,
-        state => {
-            let _ = kmsg(&format!("install: the slot's partitions stay unmapped while an update is in flight ({state:?})"));
-            SlotMaps::default()
-        }
-    };
+    // map_slot takes its own final snapshot guard.
+    let mapped = skyward_vab::map_slot(slot)?;
     let mounted = skyward_block::mount::mount_ids()?;
     let ran = run_binary(ctx);
     if let Err(e) = clean_up(&mounted, &mapped) {

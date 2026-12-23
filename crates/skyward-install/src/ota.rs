@@ -36,6 +36,59 @@ pub fn status(line: &str) -> Option<Status> {
     code.split_whitespace().next()?.parse().ok().map(Status::Error)
 }
 
+/// Facts observed in one invocation, not guesses based on an exit code.
+/// Keep only the first COW failure and a bounded partition identifier;
+/// never present an arbitrary engine line, path or package URL in the UI.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Diagnostics {
+    pub cow_open: bool,
+    pub partition: Option<String>,
+    pub cancel_failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Issue {
+    pub engine: Option<i32>,
+    pub exit: Option<i32>,
+    pub details: Diagnostics,
+}
+
+impl Diagnostics {
+    pub fn record(&mut self, line: &str) {
+        self.cancel_failed |= line.contains("CancelUpdate() failed") || line.contains("CancelUpdate failed");
+        if self.cow_open {
+            return;
+        }
+        // Only accept a partition near an explicit COW mapping message.
+        for marker in ["-cow-img", "-cow"] {
+            if let Some((before, _)) = line.split_once(marker) {
+                let name = before.rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or("");
+                if name.len() > 2 && name.len() <= 36 && (name.ends_with("_a") || name.ends_with("_b")) {
+                    self.partition = Some(name.to_string());
+                    break;
+                }
+            }
+        }
+        self.cow_open = line.contains("Can't open COW device") || line.contains("Failed to open COW device");
+    }
+
+    pub fn failure(mut self, engine: Option<i32>, exit: Option<i32>) -> Option<Issue> {
+        if engine.unwrap_or_default() == 0 && exit == Some(0) {
+            return None;
+        }
+        if !self.cow_open {
+            self.partition = None;
+        }
+        Some(Issue { engine, exit, details: self })
+    }
+}
+
+/// A process exit code and an engine status have separate namespaces.
+/// A reported zero must not mask a process failure.
+pub fn outcome_code(engine: Option<i32>, exit: Option<i32>) -> Option<i32> {
+    engine.filter(|code| *code != 0).or(exit)
+}
+
 /// What its log on stderr tells beyond the status lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Log {
@@ -111,6 +164,23 @@ impl Trouble {
 mod tests {
     use super::*;
     use crate::package::Metadata;
+
+    #[test]
+    fn cow_failure_is_correlated_to_this_invocation_not_error_seven() {
+        let mut d = Diagnostics::default();
+        for line in ["create system_dlkm_a-cow-img", "Can't open COW device: /dev/block/dm-1: No such file or directory",
+                     "other_b-cow", "CancelUpdate() failed"] {
+            d.record(line);
+        }
+        let issue = d.failure(Some(7), Some(1)).unwrap();
+        assert_eq!(issue.details.partition.as_deref(), Some("system_dlkm_a"));
+        assert!(issue.details.cow_open && issue.details.cancel_failed);
+        assert!(!Diagnostics::default().failure(Some(7), Some(1)).unwrap().details.cow_open);
+        assert_eq!(outcome_code(Some(7), Some(1)), Some(7));
+        assert_eq!(outcome_code(Some(0), Some(1)), Some(1));
+        assert_eq!(outcome_code(None, None), None);
+        assert!(Diagnostics::default().failure(None, Some(0)).is_none());
+    }
 
     #[test]
     fn the_command_line_is_the_one_recovery_builds() {

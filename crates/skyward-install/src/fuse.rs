@@ -77,6 +77,33 @@ impl<L: Link> Source for Connection<L> {
 /// serves one.
 const FILE_BLOCK: u32 = 64 * 1024;
 
+/// Short-lived consent is tied to the open file, not just its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileStamp {
+    device: u64,
+    inode: u64,
+    length: u64,
+    changed: (i64, i64),
+    modified: (i64, i64),
+}
+
+impl FileStamp {
+    fn new(metadata: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            length: metadata.len(),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+        }
+    }
+
+    pub fn matches(&self, path: &Path) -> bool {
+        path.metadata().is_ok_and(|m| m.is_file() && *self == Self::new(&m))
+    }
+}
+
 /// A package that is a file on the phone: in internal storage, or on a USB
 /// drive.
 pub struct LocalFile {
@@ -85,6 +112,10 @@ pub struct LocalFile {
 }
 
 impl LocalFile {
+    pub fn stamp(&self) -> Result<FileStamp> {
+        Ok(FileStamp::new(&self.file.metadata()?))
+    }
+
     /// Open the file at `path` to serve, with its size and the block size
     /// it is served in.
     pub fn open(path: &Path) -> Result<(LocalFile, Offer)> {
@@ -521,6 +552,20 @@ mod tests {
         assert_eq!(header.len as usize, bytes.len());
         assert_eq!(header.unique, 7);
         (header, body.to_vec())
+    }
+
+    #[test]
+    fn a_file_replaced_while_confirming_is_not_the_same_package() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rom.zip");
+        std::fs::write(&path, b"one").unwrap();
+        let (file, _) = LocalFile::open(&path).unwrap();
+        let stamp = file.stamp().unwrap();
+        assert!(stamp.matches(&path));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!stamp.matches(&path));
+        std::fs::write(&path, b"two").unwrap();
+        assert!(!stamp.matches(&path), "same length, different file");
     }
 
     /// A package of 2.5 blocks of 4096 bytes, each byte telling its offset.

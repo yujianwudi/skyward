@@ -87,33 +87,33 @@ orange = "Turuncu · Kilit açık, sistem doğrulanmıyor"
 red = "Kırmızı · Doğrulama başarısız"
 
 [snapshot]
-none = "Birleşmeyi bekleyen güncelleme yok"
-written = "Güncelleme yazıldı, birleşmeyi bekliyor"
+none = "Bekleyen sistem güncellemesi yok"
+written = "Sistem güncellemesi tamamlanmadı"
 merging = "Güncelleme birleştiriliyor"
 failed = "Güncelleme birleştirilemedi"
-unreadable = "Güncelleme durumu okunamadı"
+unreadable = "Güncelleme durumu doğrulanamadı"
 
 [snapshot.flash]
-until_merged = "Güncelleme birleştirilene kadar super içindeki bölümler flashlanmaz"
+until_merged = "Sistem güncellemesi sona erene kadar super içindeki bölümler flashlanamaz"
 until_dealt_with = "Sistem güncellemeyi sonuçlandırana kadar super içindeki bölümler flashlanmaz"
 until_read = "Güncelleme durumu okunana kadar super içindeki bölümler flashlanmaz"
 
 [snapshot.slot]
-until_merged = "Güncelleme birleştirilene kadar önyükleme slotu değiştirilmez."
+until_merged = "Sistem güncellemesi sona erene kadar önyükleme slotu değiştirilemez."
 until_dealt_with = "Sistem güncellemeyi sonuçlandırana kadar önyükleme slotu değiştirilmez."
 until_read = "Güncelleme durumu okunana kadar önyükleme slotu değiştirilmez."
 
 [snapshot.second_system]
-until_merged = "Sistem güncellemesi birleştirilene kadar ikinci sistem başlatılmaz. Önce ana sistemi başlatın ve güncellemenin birleştirilmesini bekleyin."
+until_merged = "Güncelleme sona erene kadar ikinci sistem başlatılamaz. Önce ana sistemde güncelleme durumunu kontrol edin."
 until_dealt_with = "Ana sistem güncellemeyi sonuçlandırana kadar ikinci sistem başlatılmaz."
 until_read = "Güncelleme durumu okunana kadar ikinci sistem başlatılmaz."
 
 [snapshot.script]
-unmerged = "Bir sistem güncellemesinin birleştirilmesi henüz bitmedi. Flashlanabilir bir zip super içindeki bölümleri yeniden yazarsa bu güncelleme hiçbir zaman tamamlanamaz."
+unmerged = "Sistem güncellemesi tamamlanmadı. super içindeki bölümleri yeniden yazan bir zip dosyasını flashlamak güncellemenin tamamlanmasını engelleyebilir."
 failed = "Bir sistem güncellemesi birleştirilemedi ve sistemin bunu sonuçlandırması gerekiyor. Flashlanabilir bir zip super içindeki bölümleri yeniden yazarsa bu güncelleme hiçbir zaman tamamlanamaz."
 
 [snapshot.backup]
-until_merged = "Güncelleme birleştirilene kadar sistem bölümleri yedeklenmez"
+until_merged = "Güncelleme sona erene kadar sistem bölümleri yedeklenemez"
 until_dealt_with = "Sistem güncellemeyi sonuçlandırana kadar sistem bölümleri yedeklenmez"
 until_read = "Güncelleme durumu okunana kadar sistem bölümleri yedeklenmez"
 
@@ -140,8 +140,8 @@ unfinished = "Geçen sefer yarıda kalan sistem geçişi tamamlanamadı: {why}"
 
 [backup.refused]
 room = "Depolama alanı yetersiz. Yedek için {needed} gerekiyor, boş alan {free}."
-backup_until_merged = "Güncelleme birleştirilene kadar sistem bölümleri yedeklenmez. Durumu Gelişmiş > Sistem güncellemesi sayfasında görebilirsiniz."
-restore_until_merged = "Güncelleme birleştirilene kadar önyükleme ve sistem bölümleri geri yüklenmez. Durumu Gelişmiş > Sistem güncellemesi sayfasında görebilirsiniz."
+backup_until_merged = "Güncelleme sona erene kadar sistem bölümleri yedeklenemez. Durumu Gelişmiş > Sistem güncellemesi sayfasında kontrol edin."
+restore_until_merged = "Güncelleme sona erene kadar önyükleme ve sistem bölümleri geri yüklenemez. Durumu Gelişmiş > Sistem güncellemesi sayfasında kontrol edin."
 backup_until_dealt_with = "Güncelleme birleştirilemedi. Sistem bunu sonuçlandırana kadar sistem bölümleri yedeklenmez."
 restore_until_dealt_with = "Güncelleme birleştirilemedi. Sistem bunu sonuçlandırana kadar önyükleme ve sistem bölümleri geri yüklenmez."
 backup_until_read = "Güncelleme durumu okunamadığı sürece sistem bölümleri yedeklenmez."
@@ -150,10 +150,41 @@ other_phone = "Bu yedek başka bir cihaza ({device}) ait ve bu telefona geri yü
 resized = "{name} bölümünün boyutu yedek alındığı zamankinden farklı; sistem güncellenmiş olabilir. Yedekteki sistem bölümleri geçerli sisteme geri yüklenemez."
 older_android = "Bu yedekteki data bölümü Android {was} sürümünden, bu telefon ise Android {now} çalıştırıyor. Daha eski bir Android bunu okuyamadığı için geri yüklenemez."
 
+[update.abandon]
+deferred = "Geçici görüntüler devre dışı. Alan daha sonra boşaltılacak. Denetime devam edilebilir."
+review = "Önceki güncellemeyi incele"
+recheck_package = "Asıl paketi yeniden denetle"
+last_failure = "Önceki kurulum başarısız"
+cow_failure = "Anlık görüntü aygıtı açılamadı"
+cancel_failed = "İptal tamamlanmadı"
+title = "Bu güncellemeyi iptal et"
+note = "Sistem güncellemesi iptal edilir. İndirilen paket saklanır ve otomatik olarak yüklenmez."
+refresh = "Durumu tekrar kontrol et"
+unavailable = "Bu kurtarma ortamı sistem güncellemelerini iptal etmeyi desteklemiyor."
+in_use = "Geçerli sistem güncelleme anlık görüntülerini kullandığı için güncelleme iptal edilemiyor."
+unsafe_slot = "Önceki sistemin güvenle başlatılabileceği doğrulanamadığından güncelleme iptal edilemiyor."
+unknown = "Güncelleme durumu belirsiz. İptal etmeden önce durumu tekrar kontrol edin."
+needs_system = "Geçici imajlar hâlâ mevcut olduğundan şu anda yükleme yapılamıyor. Cihazı tekrar tekrar başlatmanız gerekmez."
+failed = "Güncellemenin iptal edildiği doğrulanamadı. Durumu tekrar kontrol edin."
+cleared = "Güncelleme iptal edildi. İndirilen paket saklandı."
+busy = "Güncelleme iptal ediliyor"
+checked = "Durum tekrar kontrol edildi"
+unchanged = "Tekrar kontrol edildi. Durum değişmedi."
+check_failed = "Kontrol tamamlanamadı. Nedeni inceleyin."
+image_missing = "Güncelleme için gereken anlık görüntü imaj tablosu eksik. Güncellemenin iptal edilip edilemeyeceği doğrulanamıyor."
+image_mismatch = "Anlık görüntüler imaj listesiyle eşleşmiyor. Güncelleme şu anda iptal edilemiyor."
+image_invalid = "Anlık görüntü imaj tablosu doğrulanamadı. Güncelleme şu anda iptal edilemiyor."
+boot_conflict = "Önyükleme denetimi bilgileri güncelleme kayıtlarıyla uyuşmuyor. Şu anda yükleme yapılamıyor."
+reclaimed_later = "Güncelleme iptal edildi. Geçici alan henüz boşaltılmadı."
+orphan = "Devam eden güncelleme yok ancak geçici imajlar hâlâ mevcut."
+no_merge = "Birleştirme algılanmadı"
+local_record = "Bu, cihazdaki bir güncelleme kaydıdır. Çevrimiçi güncelleme değildir."
+
 [update.standing]
-records_unread = "/metadata içindeki güncelleme kayıtları okunamadı"
-not_written = "Güncelleme tam olarak yazılmadı"
-goes_on_in_system = "Sistem başlayınca yükleme devam eder"
+needs_reboot = "Tamamlamak için yeniden başlatın"
+records_unread = "Yüklemeyi yeniden denemeden önce durumu tekrar kontrol edin"
+not_written = "Sistem güncellemesi tamamlanmadı"
+goes_on_in_system = "Cihazda tamamlanmamış bir güncellemenin kaydı duruyor"
 installed = "Güncelleme yüklendi"
 starts_and_merges = "Yeniden başlatınca yeni sistem {slot} slotundan başlar ve başladıktan sonra birleştirilir"
 reboot_from_system = "{slot} slotundaki yeni sistemi başlatmak için sistemin “Sistem güncellemesi” ekranından yeniden başlatın"
@@ -167,7 +198,7 @@ cleared_next_start = "Güncellemeden kalan dosyalar sistemin sonraki açılış�
 
 [update.value]
 none = "Yok"
-not_written = "Tam yazılmadı"
+not_written = "Tamamlanmadı"
 installed = "Yüklendi"
 waiting = "Birleşmeyi bekliyor"
 merging = "Birleştiriliyor"
@@ -217,7 +248,7 @@ settings = "Hesaplar, ayarlar ve sistem verileri temizlenemedi."
 storage = "Dahili depolama temizlenemedi."
 
 [wipe.stopped]
-update_unfinished = "Geçerli slottaki sistem güncellemesi tamamlanmadığı için henüz hiçbir şey temizlenemez. Güncellemeyi Gelişmiş > Sistem güncellemesi sayfasında birleştirip tekrar deneyin."
+update_unfinished = "Geçerli slottaki sistem güncellemesi tamamlanmadığı için henüz hiçbir şey temizlenemez. Yeniden denemeden önce Gelişmiş > Sistem güncellemesi sayfasında durumu kontrol edin."
 update_merging = "Bir sistem güncellemesi birleştirildiği için henüz hiçbir şey temizlenemez. Durumu Gelişmiş > Sistem güncellemesi sayfasında görebilirsiniz; birleştirme bitince tekrar deneyin."
 update_failed = "Bir sistem güncellemesi birleştirilemediği için henüz hiçbir şey temizlenemez. Bunu sonuçlandırmak için sistemi başlatın, sonra tekrar deneyin."
 not_rebuilt = "Bu telefonun sistemi, boşaltılmış data bölümünü açılışta yeniden oluşturmadığı için bu bölüm temizlenemez."
@@ -365,7 +396,7 @@ older = "Bu paket {package} tarihinde derlenmiş; {installed} tarihinde derlenen
 older_patch = "Bu paketin güvenlik yaması {package}; geçerli sistemin {installed} yamasından daha eski."
 no_partition = "Bu telefonda bu imajın flashlanabileceği bir bölüm yok."
 battery = "Pil düzeyi %{level}. %{least} üzerine şarj edip tekrar deneyin."
-pending = "{standing}. Son güncellemeyi tamamlamak için sisteme yeniden başlatın, sonra tekrar deneyin."
+pending = "{standing}. Yeniden denemeden önce Gelişmiş > Sistem güncellemesi sayfasında durumu kontrol edin."
 old_host = "Bilgisayardaki adb çok eski. Android SDK Platform-Tools'u güncelleyip tekrar deneyin."
 unsigned = "Bu zip imzalanmamış. “Zip imzalarını doğrula” seçeneğini kapatıp tekrar deneyin."
 unverified = "Bu zip'in imzası doğrulanamadı. “Zip imzalarını doğrula” seçeneğini kapatıp tekrar deneyin."
@@ -728,6 +759,8 @@ one = "{n} saniye sonra tekrar deneyin"
 other = "{n} saniye sonra tekrar deneyin"
 
 [install]
+downloads = "İndirilen ROM’lar"
+reboot_once = "Başarılı kurulumdan sonra yeniden başlat"
 current_system = "Geçerli sistem"
 security_patch = "Güvenlik yaması"
 slot_detail = "{slot}, sistem güncellemesi {other} slotuna yüklenir"

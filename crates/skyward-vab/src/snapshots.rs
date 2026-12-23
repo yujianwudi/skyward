@@ -4,6 +4,8 @@
 //! libsnapshot. The kernel keeps the snapshots and merges them; snapshots
 //! served by snapuserd, as compressed updates make them, are not read here.
 
+pub(crate) mod abandon;
+
 use crate::partitions::targets;
 use crate::{read_status, state_of, FailureCode, MergePhase, MergeStatus, Slot, UpdateState, UpdateStatus, OTA_DIR, SOURCE, STATE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
@@ -150,8 +152,15 @@ impl Snapshots {
     }
 
     fn lock_in(dir: &Path, exclusive: bool) -> Result<Snapshots> {
-        let lock = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(dir)?;
-        let how = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH };
+        Self::acquire(dir, exclusive, false)
+    }
+
+    fn acquire(dir: &Path, exclusive: bool, nonblocking: bool) -> Result<Snapshots> {
+        let lock = OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY).open(dir)?;
+        let mut how = if exclusive { libc::LOCK_EX } else { libc::LOCK_SH };
+        if nonblocking {
+            how |= libc::LOCK_NB;
+        }
         loop {
             if unsafe { libc::flock(lock.as_raw_fd(), how) } == 0 {
                 break;
@@ -264,7 +273,7 @@ impl Snapshots {
         })
     }
 
-    fn without_slot_switch(&self) -> bool {
+    pub(crate) fn without_slot_switch(&self) -> bool {
         self.dir.join(WITHOUT_SLOT_SWITCH).exists()
     }
 
@@ -343,8 +352,16 @@ fn told_first(status: MergeStatus) -> bool {
 /// Write `data` to `path` whole or not at all: to a file beside it first,
 /// synced, then put in its place, and the folder synced.
 fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
-    let tmp = PathBuf::from(format!("{}.tmp", path.display()));
-    let mut file = OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&tmp).with_context(|| format!("open {}", tmp.display()))?;
+    let tmp = PathBuf::from(format!("{}.skyward-{}.tmp", path.display(), std::process::id()));
+    let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp).with_context(|| format!("open {}", tmp.display()))?;
+    // A standalone libfiemap table is also read by Android. Preserve its
+    // ownership and permissions when replacing it, not the recovery's umask.
+    if let Ok(attributes) = path.symlink_metadata() {
+        use std::os::unix::fs::MetadataExt;
+        ensure!(attributes.is_file(), "not a metadata file: {}", path.display());
+        std::os::unix::fs::fchown(&file, Some(attributes.uid()), Some(attributes.gid()))?;
+        file.set_permissions(attributes.permissions())?;
+    }
     file.write_all(data).with_context(|| format!("write {}", tmp.display()))?;
     file.sync_all().with_context(|| format!("sync {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("put {} in place of {}", tmp.display(), path.display()))?;
@@ -435,6 +452,7 @@ fn map_image(name: &str) -> Result<PathBuf> {
     let md = skyward_lp::read_image(Path::new(IMAGES))?;
     let devices = md.block_devices.iter().map(|d| devnum(Path::new(BY_NAME).join(&d.partition_name))).collect::<Result<Vec<_>>>()?;
     let image = md.partition(name).with_context(|| format!("{IMAGES} records no {name}"))?;
+    ensure!(image.attributes & skyward_lp::ATTR_DISABLED == 0, "{name} is disabled pending Android cleanup");
     dm::create(name, &targets(image, &devices), false)
 }
 

@@ -534,6 +534,18 @@ pub fn targets(kind: ImageKind, named: Option<&str>, dir: &Path, logical: &[Stri
     Ok(found)
 }
 
+/// A/B is a layout, not a guarantee of independence from an OTA.
+/// During an unfinished update the only separately addressable target
+/// here is a dedicated recovery partition, never vendor_boot or boot.
+pub fn permitted(target: &Target, phase: skyward_vab::SnapshotState) -> bool {
+    use skyward_vab::SnapshotState;
+    match phase {
+        SnapshotState::None => true,
+        SnapshotState::Snapshotted => target.place == Place::Slotted && target.name == "recovery",
+        SnapshotState::Unknown | SnapshotState::Merging | SnapshotState::MergeFailed => false,
+    }
+}
+
 /// The room each of `targets` has for an image that needs `needs` bytes of
 /// its partition, in their order. `dir` holds the links to the phone's
 /// partitions, `held` gives the bytes the block device at a path holds,
@@ -1301,5 +1313,24 @@ mod tests {
         let got = std::fs::read(&slots[0]).unwrap();
         assert_eq!(&got[..image.len()], &image[..]);
         assert!(got[image.len()..].iter().all(|&b| b == 0xaa), "a sparse image says itself where everything goes");
+    }
+}
+
+#[cfg(test)]
+mod ota_tests {
+    use super::*;
+    use skyward_vab::SnapshotState;
+
+    #[test]
+    fn boot_and_logical_images_are_not_independent_of_an_ota() {
+        for (name, place) in [("boot", Place::Slotted), ("vendor_boot", Place::Slotted), ("system", Place::Logical),
+                              ("recovery", Place::Slotted), ("super", Place::Single)] {
+            let t = Target { name: name.into(), place, likely: true };
+            assert!(permitted(&t, SnapshotState::None));
+            assert_eq!(permitted(&t, SnapshotState::Snapshotted), name == "recovery");
+            for phase in [SnapshotState::Merging, SnapshotState::MergeFailed, SnapshotState::Unknown] {
+                assert!(!permitted(&t, phase));
+            }
+        }
     }
 }

@@ -331,10 +331,29 @@ pub fn update(l: Lang, s: &Standing, next: Option<Slot>) -> (&'static str, Optio
         }
         Standing::Waiting => (l.pick(standing::WAITING), line(standing::MERGES_OR_HERE)),
         Standing::Compressed => (l.pick(standing::WAITING), line(standing::MERGES_IN_SYSTEM)),
+        Standing::UserspaceMerge => (l.pick(texts::snapshot::MERGING), line(standing::MERGES_IN_SYSTEM)),
+        Standing::NeedsReboot => (l.pick(standing::NEEDS_REBOOT), line(standing::CLEARED_NEXT_START)),
         Standing::Merging(_) => (l.pick(texts::snapshot::MERGING), None),
         Standing::Failed(code) => (l.pick(texts::snapshot::FAILED), Some(standing::goes_on_after_reboot(l, format!("{code:?}")))),
         Standing::Merged => (l.pick(standing::MERGED), line(standing::CLEARED_NEXT_START)),
     }
+}
+
+/// A missing local version (for instance after an installer detached its
+/// mounts) must not turn a retained package into a newly discovered upgrade.
+pub(crate) fn newer_system(current: Option<&str>, offered: &str) -> bool {
+    fn parts(version: &str) -> Option<([u32; 4], &str)> {
+        let mut fields = version.strip_prefix("OS").unwrap_or(version).splitn(5, '.');
+        let mut n = [0; 4];
+        for part in &mut n {
+            *part = fields.next()?.parse().ok()?;
+        }
+        let suffix = fields.next()?;
+        (!suffix.is_empty() && !suffix.contains('.')).then_some((n, suffix))
+    }
+    let Some((old, branch)) = current.and_then(parts) else { return false };
+    let Some((new, other)) = parts(offered) else { return false };
+    branch == other && new > old
 }
 
 /// Where an update standing so is, beside the entry of its page.
@@ -345,7 +364,8 @@ pub fn update_value(l: Lang, s: &Standing) -> &'static str {
         Standing::Writing => texts::update::value::NOT_WRITTEN,
         Standing::Installed(_) => texts::update::value::INSTALLED,
         Standing::Waiting | Standing::Compressed => texts::update::value::WAITING,
-        Standing::Merging(_) => texts::update::value::MERGING,
+        Standing::Merging(_) | Standing::UserspaceMerge => texts::update::value::MERGING,
+        Standing::NeedsReboot => texts::update::standing::NEEDS_REBOOT,
         Standing::Failed(_) => texts::update::value::FAILED,
         Standing::Merged => texts::update::value::MERGED,
     })
@@ -926,6 +946,27 @@ pub fn erase_request_refusal(l: Lang, r: &Refusal, codename: &str) -> String {
         Refusal::NoSerial => l.pick(refused::NO_SERIAL).into(),
         other => unreachable!("a request to erase partitions is not refused as {other:?}"),
     }
+}
+
+/// Summary of the previous engine invocation, not of a later refused retry.
+pub fn engine_issue(l: Lang, issue: &skyward_install::ota::Issue) -> String {
+    use texts::update::abandon as msg;
+    let mut parts = vec![l.pick(msg::LAST_FAILURE).to_owned()];
+    if let Some(code) = issue.engine {
+        parts.push(format!("Engine({code})"));
+    } else if let Some(exit) = issue.exit {
+        parts.push(format!("exit={exit}"));
+    }
+    if issue.details.cow_open {
+        parts.push(l.pick(msg::COW_FAILURE).to_owned());
+        if let Some(name) = &issue.details.partition {
+            parts.push(name.clone());
+        }
+    }
+    if issue.details.cancel_failed {
+        parts.push(l.pick(msg::CANCEL_FAILED).to_owned());
+    }
+    parts.join(" · ")
 }
 
 /// What went wrong installing a package from `source`, and the details
@@ -1554,11 +1595,11 @@ mod tests {
         assert_eq!(refusal(HANS, &Refusal::Battery { level: 12, charging: true }, "ishtar", pc, china()), "电量仅剩 12%，请充电至 15% 以上后重试。");
         assert_eq!(
             refusal(HANS, &Refusal::Pending(SnapshotState::Snapshotted), "ishtar", pc, china()),
-            "更新已写入，等待合并。请重启到系统，完成上一次更新后重试。"
+            "系统更新尚未完成。请在「高级 > 系统更新」中查看状态后再重试。"
         );
         assert_eq!(
             refusal(Lang::En, &Refusal::Pending(SnapshotState::Snapshotted), "ishtar", pc, china()),
-            "Update written, waiting to merge. Reboot to the system to finish the last update, then try again."
+            "System update incomplete. Check the status in Advanced > System update before trying again."
         );
         assert_eq!(failure(HANS, &Failure::Engine(26), pc), ("更新包签名验证失败，请发送官方更新包。".into(), Some("错误代码：26".into())));
         assert_eq!(failure(Lang::Hant, &Failure::Engine(26), pc), ("更新檔簽章驗證失敗，請傳送官方更新檔。".into(), Some("錯誤代碼：26".into())));
@@ -1617,6 +1658,23 @@ mod tests {
         assert_eq!(Verb::of(&PartKind::Disable).incomplete(Lang::En), "Wipe incomplete");
         assert_eq!(item_end(Lang::En, &ItemEnd::Failed(None), Verb::of(&PartKind::Remake("f2fs".into()))), "Format failed");
         assert_eq!(item_end(Lang::Hant, &ItemEnd::Fixed, repair), "已修復");
+    }
+
+    #[test]
+    fn a_coarse_snapshot_is_not_proof_that_an_update_was_written() {
+        assert_eq!(snapshot(HANS, &SnapshotState::Snapshotted), "系统更新尚未完成");
+        assert_eq!(update(HANS, &Standing::Writing, None).0, snapshot(HANS, &SnapshotState::Snapshotted));
+        assert_eq!(update(HANS, &Standing::Unknown, Some(Slot::A)).0, "暂时无法确认更新状态");
+        assert_ne!(update(HANS, &Standing::Waiting, None).0, snapshot(HANS, &SnapshotState::Snapshotted));
+    }
+
+    #[test]
+    fn only_a_known_higher_build_on_the_same_branch_is_called_new() {
+        let offered = "OS4.0.10.0.XNCCNXM";
+        assert!(newer_system(Some("OS4.0.9.0.XNCCNXM"), offered));
+        for current in [None, Some(offered), Some("4.0.11.0.XNCCNXM"), Some("4.0.2.0.XNCCNXM.D02"), Some("OS4.0.1.0.XNCEUXM")] {
+            assert!(!newer_system(current, offered));
+        }
     }
 
     #[test]

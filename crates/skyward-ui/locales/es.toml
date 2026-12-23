@@ -87,33 +87,33 @@ orange = "Naranja · Desbloqueado, el sistema no se verifica"
 red = "Rojo · Error de verificación"
 
 [snapshot]
-none = "No hay ninguna actualización pendiente de fusión"
-written = "Actualización escrita, pendiente de fusión"
+none = "No hay actualizaciones del sistema pendientes"
+written = "Actualización del sistema sin terminar"
 merging = "Fusionando la actualización"
 failed = "No se pudo fusionar la actualización"
-unreadable = "No se pudo leer el estado de la actualización"
+unreadable = "No se pudo confirmar el estado de la actualización"
 
 [snapshot.flash]
-until_merged = "Las particiones de super no se flashean hasta que se fusione la actualización"
+until_merged = "No se pueden flashear las particiones de super mientras haya una actualización pendiente"
 until_dealt_with = "Las particiones de super no se flashean hasta que el sistema resuelva la actualización"
 until_read = "Las particiones de super no se flashean hasta que se pueda leer el estado de la actualización"
 
 [snapshot.slot]
-until_merged = "La ranura de arranque no se cambia hasta que se fusione la actualización."
+until_merged = "No se puede cambiar la ranura de arranque mientras haya una actualización pendiente."
 until_dealt_with = "La ranura de arranque no se cambia hasta que el sistema resuelva la actualización."
 until_read = "La ranura de arranque no se cambia hasta que se pueda leer el estado de la actualización."
 
 [snapshot.second_system]
-until_merged = "El segundo sistema no arranca hasta que se fusione la actualización del sistema. Arranca primero el sistema principal y deja que la actualización se fusione."
+until_merged = "El segundo sistema no puede arrancar mientras haya una actualización pendiente. Consulta primero su estado en el sistema principal."
 until_dealt_with = "El segundo sistema no arranca hasta que el sistema principal resuelva la actualización."
 until_read = "El segundo sistema no arranca hasta que se pueda leer el estado de la actualización."
 
 [snapshot.script]
-unmerged = "Una actualización del sistema no ha terminado de fusionarse. Un zip flasheable que reescriba particiones de super impide que termine nunca."
+unmerged = "Hay una actualización del sistema sin terminar. Flashear un zip que sobrescriba particiones de super podría impedir que termine."
 failed = "No se pudo fusionar una actualización del sistema, y el sistema tiene que resolverla. Un zip flasheable que reescriba particiones de super impide que termine nunca."
 
 [snapshot.backup]
-until_merged = "No se hace copia de las particiones del sistema hasta que se fusione la actualización"
+until_merged = "No se pueden copiar las particiones del sistema mientras haya una actualización pendiente"
 until_dealt_with = "No se hace copia de las particiones del sistema hasta que el sistema resuelva la actualización"
 until_read = "No se hace copia de las particiones del sistema hasta que se pueda leer el estado de la actualización"
 
@@ -140,8 +140,8 @@ unfinished = "No se pudo completar el cambio de sistema interrumpido la última 
 
 [backup.refused]
 room = "No hay suficiente almacenamiento. La copia de seguridad necesita {needed}, y el espacio libre es de {free}."
-backup_until_merged = "No se hace copia de las particiones del sistema hasta que se fusione la actualización. Puedes verlo en Avanzado > Actualización del sistema."
-restore_until_merged = "Las particiones de arranque y del sistema no se restauran hasta que se fusione la actualización. Puedes verlo en Avanzado > Actualización del sistema."
+backup_until_merged = "No se puede hacer una copia de las particiones del sistema mientras haya una actualización pendiente. Consulta el estado en Avanzado > Actualización del sistema."
+restore_until_merged = "No se pueden restaurar las particiones de arranque y del sistema mientras haya una actualización pendiente. Consulta el estado en Avanzado > Actualización del sistema."
 backup_until_dealt_with = "No se pudo fusionar la actualización. No se hace copia de las particiones del sistema hasta que el sistema la resuelva."
 restore_until_dealt_with = "No se pudo fusionar la actualización. Las particiones de arranque y del sistema no se restauran hasta que el sistema la resuelva."
 backup_until_read = "No se hace copia de las particiones del sistema mientras no se pueda leer el estado de la actualización."
@@ -150,10 +150,41 @@ other_phone = "Esta copia de seguridad es de otro dispositivo ({device}) y no se
 resized = "{name} no tiene el tamaño que tenía al hacer la copia de seguridad, así que puede que el sistema se haya actualizado. Las particiones del sistema de la copia no se pueden restaurar en el sistema actual."
 older_android = "La partición data de esta copia es de Android {was} y este teléfono usa Android {now}. Un Android anterior no puede leerla, así que no se puede restaurar."
 
+[update.abandon]
+deferred = "Imágenes temporales desactivadas. El espacio se recuperará después. Puedes seguir con la comprobación."
+review = "Revisar actualización anterior"
+recheck_package = "Volver a comprobar el paquete original"
+last_failure = "Falló la instalación anterior"
+cow_failure = "No se puede abrir el dispositivo de instantánea"
+cancel_failed = "Cancelación incompleta"
+title = "Cancelar esta actualización"
+note = "Se cancelará la actualización del sistema. El paquete descargado se conservará y no se instalará automáticamente."
+refresh = "Volver a comprobar el estado"
+unavailable = "Este entorno de recuperación no permite cancelar actualizaciones del sistema."
+in_use = "El sistema actual necesita las instantáneas de la actualización, así que no se puede cancelar."
+unsafe_slot = "No se puede confirmar que el sistema original pueda arrancar de forma segura. No se puede cancelar la actualización."
+unknown = "El estado de la actualización no está claro. Vuelve a comprobarlo antes de cancelarla."
+needs_system = "Quedan imágenes temporales y por ahora no se puede instalar. No hace falta reiniciar varias veces."
+failed = "No se pudo confirmar la cancelación. Vuelve a comprobar el estado."
+cleared = "Actualización cancelada. Se ha conservado el paquete descargado."
+busy = "Cancelando la actualización"
+checked = "Estado comprobado de nuevo"
+unchanged = "Estado comprobado de nuevo. Sin cambios."
+check_failed = "No se completó la comprobación. Consulta el motivo."
+image_missing = "Falta la tabla de imágenes de las instantáneas necesaria para la actualización. No se puede confirmar si es posible cancelarla."
+image_mismatch = "Las instantáneas no coinciden con la lista de imágenes. Por ahora no se puede cancelar la actualización."
+image_invalid = "No se pudo verificar la tabla de imágenes de las instantáneas. Por ahora no se puede cancelar la actualización."
+boot_conflict = "Los datos de control de arranque no coinciden con los registros de actualización. Por ahora no se puede instalar."
+reclaimed_later = "Actualización cancelada. Aún no se ha liberado el espacio temporal."
+orphan = "No hay ninguna actualización en curso, pero quedan imágenes temporales."
+no_merge = "No se detectó ninguna fusión"
+local_record = "Este registro de actualización es del dispositivo. No es una actualización en línea."
+
 [update.standing]
-records_unread = "No se pudieron leer los datos de la actualización en /metadata"
-not_written = "La actualización no está escrita por completo"
-goes_on_in_system = "La instalación continúa cuando arranque el sistema"
+needs_reboot = "Reinicia para finalizar la actualización"
+records_unread = "Vuelve a comprobar el estado antes de repetir la instalación"
+not_written = "Actualización del sistema sin terminar"
+goes_on_in_system = "El dispositivo conserva el registro de una actualización sin terminar"
 installed = "Actualización instalada"
 starts_and_merges = "Tras reiniciar, el nuevo sistema arranca desde la ranura {slot} y se fusiona una vez arrancado"
 reboot_from_system = "Reinicia desde Actualización del sistema, dentro del sistema, para arrancar el nuevo sistema de la ranura {slot}"
@@ -167,7 +198,7 @@ cleared_next_start = "Los archivos que dejó la actualización se eliminan en el
 
 [update.value]
 none = "Ninguna"
-not_written = "Escritura incompleta"
+not_written = "Sin terminar"
 installed = "Instalada"
 waiting = "Pendiente de fusión"
 merging = "Fusionando"
@@ -217,7 +248,7 @@ settings = "No se pudieron borrar las cuentas, los ajustes y los datos del siste
 storage = "No se pudo borrar el almacenamiento interno."
 
 [wipe.stopped]
-update_unfinished = "La actualización del sistema de la ranura actual no ha terminado, así que todavía no se puede borrar nada. Fusiónala en Avanzado > Actualización del sistema y vuelve a intentarlo."
+update_unfinished = "La actualización del sistema de la ranura actual no ha terminado, así que todavía no se puede borrar nada. Consulta el estado en Avanzado > Actualización del sistema antes de volver a intentarlo."
 update_merging = "Se está fusionando una actualización del sistema, así que todavía no se puede borrar nada. Puedes verlo en Avanzado > Actualización del sistema; vuelve a intentarlo cuando se haya fusionado."
 update_failed = "No se pudo fusionar una actualización del sistema, así que todavía no se puede borrar nada. Arranca el sistema para que la resuelva y vuelve a intentarlo."
 not_rebuilt = "El sistema de este teléfono no crea de nuevo una partición data vacía al arrancar, así que no se puede borrar."
@@ -368,7 +399,7 @@ older = "La fecha de compilación de este paquete es {package}, anterior a la de
 older_patch = "El parche de seguridad de este paquete es {package}, anterior al del sistema actual, {installed}."
 no_partition = "Este teléfono no tiene ninguna partición en la que flashear esta imagen."
 battery = "La batería está al {level}%. Cárgala a más del {least}% y vuelve a intentarlo."
-pending = "{standing}. Reinicia en el sistema para terminar la última actualización y vuelve a intentarlo."
+pending = "{standing}. Consulta el estado en Avanzado > Actualización del sistema antes de volver a intentarlo."
 old_host = "El adb de la computadora es demasiado antiguo. Actualiza Android SDK Platform-Tools y vuelve a intentarlo."
 unsigned = "Este zip no está firmado. Desactiva “Verificar firmas de zips” y vuelve a intentarlo."
 unverified = "No se pudo verificar la firma de este zip. Desactiva “Verificar firmas de zips” y vuelve a intentarlo."
@@ -734,6 +765,8 @@ many = "Inténtalo de nuevo en {n} segundos"
 other = "Inténtalo de nuevo en {n} segundos"
 
 [install]
+downloads = "ROM descargadas"
+reboot_once = "Reiniciar al instalar correctamente"
 current_system = "Sistema actual"
 security_patch = "Parche de seguridad"
 slot_detail = "{slot}, y una actualización del sistema se instala en la ranura {other}"

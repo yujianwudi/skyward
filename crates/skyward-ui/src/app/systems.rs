@@ -94,6 +94,11 @@ impl App {
     pub fn set_update(&mut self, standing: Standing) {
         if self.state.update != standing {
             self.state.update = standing;
+            // A grant belongs only to the reading it accompanied.
+            self.state.abandon = Abandon::Hidden;
+            if self.screen() == Screen::AbandonUpdate {
+                self.close_abandon();
+            }
             self.refresh();
         }
     }
@@ -117,12 +122,12 @@ mod tests {
         app.set_update(Standing::Merging(0.5));
         assert!(app.frame(&f, &i).hits.is_empty());
         app.set_update(Standing::Merged);
-        assert!(app.frame(&f, &i).hits.is_empty(), "merged, nothing is left to do here");
+        assert_eq!(app.frame(&f, &i).hits.iter().map(|h| &h.action).collect::<Vec<_>>(), [&Action::RefreshUpdate], "a finished merge permits only a new reading");
         app.key(Key::Back, 0);
         assert_eq!(app.screen(), Screen::Advanced);
         app.set_update(Standing::Installed(Slot::A));
         tap(&mut app, &f, &i, Action::Open(Screen::Update));
-        assert!(app.frame(&f, &i).hits.is_empty(), "an update in the other slot merges once that slot has started");
+        assert_eq!(app.frame(&f, &i).hits.iter().map(|h| &h.action).collect::<Vec<_>>(), [&Action::RefreshUpdate], "an unbooted update cannot be merged");
     }
 
     #[test]

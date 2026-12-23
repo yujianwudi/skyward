@@ -174,7 +174,7 @@ mod sys {
     pub fn switch_to(next: Slot, to: Who) -> Result<()> {
         let state = state()?;
         if to == Who::Other {
-            let update = skyward_vab::snapshot_state()?;
+            let update = skyward_vab::boot::install_phase()?;
             ensure!(update == skyward_vab::SnapshotState::None, "an update is in flight ({update:?}), and the installed system has to start once more to merge it");
             state.system.as_ref().context("no other system is installed")?.root.check_header()?;
         }

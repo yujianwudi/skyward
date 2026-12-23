@@ -224,6 +224,9 @@ impl App {
         (s.install, s.source, s.package_name) = (install, source, name);
         s.script_output.clear();
         s.reflash = None;
+        s.reboot_once = false;
+        s.update_failed = false;
+        s.retry_package = None;
     }
 
     /// What the system asked of the recovery before it started.
@@ -256,6 +259,9 @@ impl App {
         if self.state.install == Install::Ending {
             if matches!(ev, Event::Finished(_)) {
                 self.state.install = Install::Idle;
+                if self.screen() == Screen::Update {
+                    self.refresh();
+                }
             }
             return;
         }
@@ -272,7 +278,10 @@ impl App {
             Event::Waiting => *install = Install::Waiting,
             Event::Checking { size } => *install = Install::Checking { size, stage: None },
             Event::Ready { version, wipe } => *install = Install::Confirming { version, wipe },
-            Event::Installing { version } => *install = Install::Updating { version, stage: None, overwriting: false },
+            Event::Installing { version } => {
+                self.state.engine_issue = None;
+                *install = Install::Updating { version, stage: None, overwriting: false };
+            }
             Event::Overwriting => {
                 if let Install::Updating { overwriting, .. } = install {
                     *overwriting = true;
@@ -301,8 +310,13 @@ impl App {
                 _ => {}
             },
             Event::Reflashed(reflash) => self.state.reflash = Some(reflash),
+            Event::EngineIssue(issue) => self.state.engine_issue = Some(issue),
             Event::Wipe | Event::Reboot(_) => unreachable!("the runtime carries out what rescue asks of it"),
             Event::Done(outcome) | Event::Finished(outcome) => {
+                self.state.update_failed = matches!(outcome, Outcome::Failed(_)) && matches!(install, Install::Updating { .. });
+                if matches!(outcome, Outcome::Installed { .. }) {
+                    self.state.engine_issue = None;
+                }
                 let damage = match (&outcome, &*install) {
                     (Outcome::Failed(_), Install::Updating { overwriting: true, .. }) => Some(Damage::System),
                     // A logical partition made as large as the image no
@@ -343,7 +357,17 @@ impl App {
     fn install_named(&mut self, source: Source, name: Option<String>, size: u64, start: Effect, now: u64) -> Vec<Effect> {
         match self.state.install {
             Install::Idle | Install::Finished { .. } => {
+                // Online downloads have their own checked release and path. A
+                // locally chosen package must never be replaced by that release.
+                let local = self.screen() != Screen::Update || self.state.retry_package.is_some();
                 self.begin_install(Install::Checking { size, stage: None }, source, name);
+                if local {
+                    let path = match &start {
+                        Effect::InstallFile(_, path) | Effect::InstallPath(path) => path,
+                        _ => unreachable!("a named install starts with a file"),
+                    };
+                    self.state.retry_package = Some((path.clone(), size));
+                }
                 self.open(Screen::Installing);
                 vec![start]
             }
@@ -352,6 +376,24 @@ impl App {
                 Vec::new()
             }
         }
+    }
+}
+
+impl State {
+    pub fn can_offer_reboot(&self) -> bool {
+        matches!(self.install, Install::Confirming { wipe: false, .. })
+            && matches!(self.source, Source::File(_) | Source::Opened { .. })
+    }
+
+    /// The engine alone cannot authorize a reboot. Require an observed,
+    /// bootable target and no pending reflash failure or wipe.
+    pub fn may_reboot_installed(&self) -> bool {
+        let Install::Finished { outcome: Outcome::Installed { slot, wipe: false }, .. } = self.install else { return false };
+        self.reboot_once && matches!(self.source, Source::File(_) | Source::Opened { .. })
+            && !matches!(self.reflash, Some(Reflash::Failed(_)))
+            && matches!(self.abandon, Abandon::Hidden | Abandon::UnsafeSlot | Abandon::Unavailable)
+            && self.update == Standing::Installed(slot)
+            && matches!(&self.boot_slots, Some(Ok(s)) if s.active == slot && s.bootable[slot.number() as usize])
     }
 }
 
@@ -469,7 +511,7 @@ mod tests {
         tap_at(&mut app, &f, &i, Action::FlashSlots(Pick::Both), 1000);
         tap_at(&mut app, &f, &i, Action::FlashPartition(2), 1000);
         assert_eq!(picks(&mut app), 0, "a logical partition is the running slot's, with nothing to pick");
-        assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "vendor".into(), place: FlashPlace::Logical, pick: Pick::Both }]);
+        assert_eq!(swipe_to_flash(&mut app, &f, &i), vec![Effect::Flash { partition: "vendor".into(), place: FlashPlace::Logical, pick: Pick::Current }]);
         assert_eq!(Pick::Both.slots(FlashPlace::Logical, Slot::B), [Slot::B], "whatever was picked for another partition");
         assert_eq!(Pick::Other.slots(FlashPlace::Slotted, Slot::B), [Slot::A]);
         assert!(Pick::Current.slots(FlashPlace::Single, Slot::A).is_empty(), "super is in no slot");

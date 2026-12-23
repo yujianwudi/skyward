@@ -1,3 +1,5 @@
+mod abandon;
+
 use crate::backup;
 use crate::decrypt::{self, Decryptor};
 use crate::filework;
@@ -347,7 +349,12 @@ fn list(app: &mut App, folder: String) -> Result<()> {
 /// Read a folder of `place` to choose a file to install in, as it is now;
 /// `folder` is its path from the place's top.
 fn list_place(app: &mut App, place: Place, folder: String) -> Result<()> {
-    let files = read_folder(&in_place(place, &folder)).map_err(|e| format!("{e:#}"));
+    let path = in_place(place, &folder);
+    let files = if place == Place::Storage && folder == skyward_ui::app::DOWNLOADS && !path.try_exists().unwrap_or(true) {
+        Ok(Vec::new())
+    } else {
+        read_folder(&path).map_err(|e| format!("{e:#}"))
+    };
     app.set_place(place, folder, files, unix_now()?);
     Ok(())
 }
@@ -1150,7 +1157,7 @@ fn read_slots() -> Result<skyward_vab::BootSlots, String> {
 /// slot it needs itself.
 fn set_slot(slot: skyward_vab::Slot) -> Result<skyward_vab::BootSlots, String> {
     let set = || -> Result<skyward_vab::BootSlots> {
-        let state = skyward_vab::snapshot_state()?;
+        let state = skyward_vab::boot::install_phase()?;
         ensure!(state == skyward_vab::SnapshotState::None, "an update is in flight ({state:?}), and it set the slot it needs");
         // The second system starts only from the slot its boot set was put
         // in, and the installed system's goes back there first.
@@ -1225,7 +1232,8 @@ fn have(app: &App, release: &Release) -> Have {
         }
     };
     match (size(&path), size(&download::partial(&path))) {
-        (Some(whole), _) => Have::Whole(whole),
+        (Some(whole), _) if whole > 0 && release.length.is_none_or(|length| length == whole) => Have::Whole(whole),
+        (Some(_), _) => Have::Nothing,
         (None, Some(part)) => Have::Part(part),
         (None, None) => Have::Nothing,
     }
@@ -1373,6 +1381,7 @@ struct Pages<'a> {
     /// the kernel took up again as the snapshots were mapped, or one started
     /// on the update page.
     merger: Option<merge::Merger>,
+    abandonment: abandon::Abandonment,
     /// The second system's work, on a phone that can hold one.
     systems_worker: Option<systems::Worker>,
     /// A switch the system asked for, under way; then the phone starts the
@@ -1655,6 +1664,7 @@ impl<'a> Pages<'a> {
             relabeler: None,
             backuper: None,
             merger: None,
+            abandonment: abandon::Abandonment::default(),
             systems_worker,
             switch_asked: false,
             switched: false,
@@ -1783,12 +1793,11 @@ impl<'a> Pages<'a> {
             self.app.report(&format!("{e:#}"), monotonic_ms());
         }
         if let Some(slot) = self.info.slot {
-            let standing = skyward_vab::standing(slot)?;
-            if matches!(standing, Standing::Merging(_)) && skyward_vab::snapshots_mapped(slot)? {
+            self.read_update(None);
+            if matches!(self.app.state.update, Standing::Merging(_)) && skyward_vab::snapshots_mapped(slot).unwrap_or(false) {
                 skyward_sys::kmsg("the update's merge goes on")?;
                 self.merger = Some(merge::Merger::start(slot, false)?);
             }
-            self.app.set_update(standing);
         }
         // Without the bundle of the vendor interface's libraries the
         // supplicant does not start, and the WLAN page says why. The WLAN
@@ -1872,6 +1881,7 @@ impl<'a> Pages<'a> {
         self.parts_told(now)?;
         self.backup_told(now);
         self.merge_told(now)?;
+        self.abandon_told();
         self.systems_told(now)?;
         self.wlan_told(now)?;
         self.keep_settings(now)?;
@@ -1951,7 +1961,15 @@ impl<'a> Pages<'a> {
                         && all != self.info
                     {
                         plug(&mut self.app, &self.info.battery, &all.battery, now)?;
+                        let changed = self.info.snapshot != all.snapshot || self.info.slot != all.slot;
+                        // Battery/USB readings carry only the coarse state. They must
+                        // never overwrite a reviewed HAL conflict or start a new grant.
+                        let reviewed = self.info.snapshot;
                         self.info = all;
+                        self.info.snapshot = reviewed;
+                        if changed && self.merger.is_none() && self.installer.is_none() && !self.fastboot {
+                            self.read_update(None);
+                        }
                         self.app.refresh();
                     }
                 }
@@ -2063,6 +2081,9 @@ impl<'a> Pages<'a> {
         if let Some(m) = &self.merger {
             fds.push(m.fd());
         }
+        if let Some(job) = &self.abandonment.job {
+            fds.push(job.fd());
+        }
         if let Some(d) = &self.decryptor {
             fds.push(d.fd());
         }
@@ -2098,7 +2119,8 @@ impl<'a> Pages<'a> {
     /// USB port, whose adb and file transfer stay up.
     fn may_sleep(&self) -> Result<bool> {
         let systems_busy = self.systems_worker.as_ref().is_some_and(systems::Worker::busy);
-        let busy = self.installer.is_some()
+        let busy = self.abandonment.job.is_some()
+            || self.installer.is_some()
             || self.eraser.is_some()
             || self.worker.is_some()
             || self.relabeler.is_some()
@@ -2178,12 +2200,18 @@ impl Pages<'_> {
                     }
                 }
                 Told::Reboot(target) => self.rescue_leaves = Some(rescue_target(target)),
+                Told::Overwriting => self.abandonment.overwritten = true,
                 _ => {}
             }
             self.app.install(ev, now);
             if finished {
                 self.installer = None;
                 self.sideloading = false;
+                self.read_update(None);
+                // Only an explicit one-shot request and a verified target
+                // qualify. The Android request/sideload exit policy is separate.
+                let user_reboot = self.app.state.may_reboot_installed() && !self.abandonment.overwritten;
+                self.app.state.reboot_once = false;
                 // A sideload or an update the system asked for is done
                 // with however it went, and so is rescue, once its page
                 // is left or the computer asks the phone to leave. A
@@ -2209,6 +2237,8 @@ impl Pages<'_> {
                     ensure!(self.eraser.is_none(), "erasing is under way already");
                     self.eraser = Some(parts_wipe(&mut self.app, vec![Step::Cache], &self.cfg.wipe.logs, false, None, false)?);
                     self.erase_leaves = leaves;
+                } else if user_reboot {
+                    power(Target::System, &mut self.wlan)?;
                 } else if leaves {
                     self.leave_at = Some(now + LEAVE_AFTER_MS);
                 }
@@ -2427,15 +2457,16 @@ impl Pages<'_> {
                     eprintln!("merge {look:?}");
                     self.app.set_update(match look {
                         Merge::Going(done) => Standing::Merging(done),
-                        Merge::Done | Merge::NeedsReboot => Standing::Merged,
+                        Merge::Done => Standing::Merged,
+                        Merge::NeedsReboot => Standing::NeedsReboot,
                         Merge::Failed(code) => Standing::Failed(code),
-                        Merge::Cancelled | Merge::Idle(_) => skyward_vab::standing(slot)?,
+                        Merge::Cancelled | Merge::Idle(_) => skyward_vab::standing(slot).unwrap_or(Standing::Unknown),
                     });
                 }
                 merge::Event::Failed(why) => {
                     skyward_sys::kmsg(&format!("the update did not merge: {why}"))?;
                     self.app.report(&skyward_ui::fmt::merge_failed(self.app.state.lang, &why), now);
-                    self.app.set_update(skyward_vab::standing(slot)?);
+                    self.app.set_update(skyward_vab::standing(slot).unwrap_or(Standing::Unknown));
                 }
             }
         }
@@ -2445,6 +2476,7 @@ impl Pages<'_> {
             self.merger = None;
             self.read_at = Instant::now();
             read_details(self.cfg, &mut self.info, &mut self.unread.details, &mut self.app)?;
+            self.read_update(None);
             self.app.refresh();
         }
         Ok(())
@@ -2539,6 +2571,7 @@ impl Pages<'_> {
     /// theirs.
     fn keep_settings(&mut self, now: u64) -> Result<()> {
         let metadata_busy = self.fastboot
+            || self.abandonment.job.is_some()
             || self.installer.is_some()
             || self.merger.is_some()
             || self.eraser.is_some()
@@ -2813,6 +2846,7 @@ impl Pages<'_> {
             let effects = match came {
                 Incoming::Arrived => self.app.arrive(),
                 Incoming::Drive(drive) => self.app.set_usb_drive(drive),
+                Incoming::Asked(_) if self.abandonment.job.is_some() => continue,
                 Incoming::Asked(asked) => {
                     skyward_sys::kmsg(&format!("asked on the recovery socket: {asked:?}"))?;
                     answer(asked, self.fastboot)
@@ -2969,18 +3003,30 @@ impl Pages<'_> {
             }
             Effect::StopBackup => self.backuper.as_ref().context("there is no backup or restore to stop")?.stop(),
             Effect::ReadUpdate => {
-                let slot = self.info.slot.context("only an A/B phone has an update to merge")?;
-                // A merge followed tells where it stands itself.
                 if self.merger.is_none() {
-                    self.app.set_update(skyward_vab::standing(slot)?);
+                    self.read_update(None);
                 }
-                // An update in the other slot starts with that slot,
-                // which a system's updater may not have set yet.
-                self.app.set_boot_slots(read_slots());
             }
+            Effect::RefreshUpdate => {
+                let previous = (self.app.state.update.clone(), self.app.state.abandon);
+                if self.merger.is_none() {
+                    self.read_update(None);
+                }
+                self.app.update_rechecked((&previous.0, previous.1), monotonic_ms());
+            }
+            Effect::AbandonUpdate => self.begin_abandon(),
             Effect::Merge => {
-                ensure!(self.merger.is_none(), "the update is being merged already");
+                if self.merger.is_some() || self.installer.is_some() || self.abandonment.job.is_some() {
+                    return Ok(Vec::new());
+                }
+                // A swipe is not authorization to merge a different or a
+                // userspace update. The worker also revalidates under lock.
+                self.read_update(None);
+                if self.app.state.update != Standing::Waiting {
+                    return Ok(Vec::new());
+                }
                 let slot = self.info.slot.context("only an A/B phone merges an update")?;
+                self.app.set_update(Standing::Merging(0.0));
                 skyward_sys::kmsg("merging the update, as the update page asked")?;
                 self.merger = Some(merge::Merger::start(slot, true)?);
             }
@@ -3464,6 +3510,7 @@ impl Pages<'_> {
         read_details(self.cfg, &mut self.info, &mut self.unread.details, &mut self.app)?;
         self.fastboot = false;
         self.app.enter_recovery();
+        self.read_update(None);
         if let Some(w) = self.systems_worker.as_mut() {
             w.send(systems::Task::Resume);
         }

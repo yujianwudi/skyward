@@ -26,7 +26,7 @@ use skyward_net::saved::Saved;
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Bands, Network, Power, Stage as Joining};
 use skyward_systems::{Held, Other, Who};
-use skyward_vab::{Slot, Standing};
+use skyward_vab::{Abandon, Slot, SnapshotState, Standing};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -99,6 +99,7 @@ pub fn render(screen: Screen, cx: &Ctx) -> Frame {
         Screen::TimeZones(region) => time_zones(cx, region),
         Screen::Logs => logs(cx),
         Screen::Update => update(cx),
+        Screen::AbandonUpdate => abandon_update(cx),
         Screen::SkywardUpdate => skyward_update(cx),
         Screen::License => license(cx),
         Screen::FontLicense => font_license(cx),
@@ -151,6 +152,7 @@ pub fn confirm_label(which: Confirm, s: &State) -> (&'static str, bool) {
         Confirm::InstallWipe => (confirm::INSTALL_AND_WIPE, true),
         Confirm::RunScript => (confirm::INSTALL, true),
         Confirm::Merge => (confirm::MERGE, true),
+        Confirm::AbandonUpdate => (texts::update::abandon::TITLE, true),
         Confirm::Relabel => (confirm::FIX, true),
         Confirm::SwitchSystem => (confirm::SWITCH_AND_REBOOT, false),
         Confirm::RemoveSystem => (confirm::REMOVE, true),
@@ -231,7 +233,7 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         None => i.codename.clone(),
     };
     // Under the phone's name the card holds only what asks for something to
-    // be done: a battery too low to install on, an update waiting to merge,
+    // be done: a battery too low to install on, an unfinished update,
     // and a restart into the slot the system does not run from now.
     let low = match i.battery.as_ref().and_then(skyward_install::battery_refusal) {
         Some(Refusal::Battery { level, charging }) => Some(fmt::battery_low(l, level, charging)),
@@ -247,8 +249,11 @@ pub fn home_with_active(cx: &Ctx, active: Option<Screen>) -> Frame {
         rows.push(Row::new(title).icon(RED, Icon::Battery).subtitle(note).trail(Trail::None));
         opens.push(None);
     }
-    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
-        rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::Arrow));
+    let (update, detail) = update_status(cx);
+    if cx.state.update_outstanding(i.snapshot) {
+        let row = Row::new(update).icon(ORANGE, Icon::Layers);
+        let note = detail.as_deref().or_else(|| fmt::snapshot_note(l, &i.snapshot));
+        rows.push(note.map_or(row, |note| row.subtitle(note)));
         opens.push(Some(Action::Open(Screen::Update)));
     }
     if let Some((title, note)) = &next {
@@ -347,6 +352,40 @@ fn systems_value(cx: &Ctx) -> Option<String> {
     }
 }
 
+/// The same reading drives the home card, update page and install result.
+/// A coarse snapshot alone may protect a write, but cannot certify one.
+fn update_status(cx: &Ctx) -> (&'static str, Option<String>) {
+    let s = cx.state;
+    use texts::update::abandon as said;
+    match s.abandon {
+        Abandon::Deferred | Abandon::Reclaiming if s.update == Standing::None => return (s.lang.pick(texts::snapshot::NONE), None),
+        Abandon::NeedsSystem if s.update == Standing::None => return (s.lang.pick(said::ORPHAN), None),
+        Abandon::ImageInvalid | Abandon::ImageMissing | Abandon::ImageMismatch | Abandon::BootConflict => {
+            return (s.lang.pick(texts::snapshot::UNREADABLE), None);
+        }
+        Abandon::Ready if s.update == Standing::Writing => {
+            return (s.lang.pick(texts::snapshot::WRITTEN), Some(s.lang.pick(said::LOCAL_RECORD).into()));
+        }
+        _ => {}
+    }
+    if s.update == Standing::None {
+        if !matches!(s.abandon, Abandon::Hidden | Abandon::Cleared) {
+            return (s.lang.pick(texts::snapshot::UNREADABLE), None);
+        }
+        if cx.info.snapshot != SnapshotState::None {
+            return (fmt::snapshot(s.lang, &cx.info.snapshot), None);
+        }
+    }
+    let slots = s.boot_slots.as_ref().and_then(|slots| slots.as_ref().ok());
+    if let Standing::Installed(target) = s.update
+        && slots.is_some_and(|info| !info.bootable[target.number() as usize])
+    {
+        // Written is not bootable: never promise a reboot into that slot.
+        return (s.lang.pick(texts::snapshot::WRITTEN), Some(s.lang.pick(texts::update::standing::GOES_ON_IN_SYSTEM).into()));
+    }
+    fmt::update(s.lang, &s.update, slots.map(|info| info.active))
+}
+
 /// What the advanced page says beside its system update entry: a download
 /// under way or waiting for the network, a newer system found, or where an
 /// update the system installed stands.
@@ -355,7 +394,14 @@ fn update_value(cx: &Ctx) -> &'static str {
     if let Some(job) = s.download.as_ref().filter(|job| job.outcome.is_none()) {
         return l.pick(if job.waiting { texts::update::WAITING_NETWORK } else { texts::update::DOWNLOADING });
     }
-    if s.newest().is_some_and(|r| cx.info.os_version.as_deref() != Some(r.version.as_str())) {
+    if s.update_outstanding(cx.info.snapshot) {
+        return if s.update == Standing::None || matches!(s.abandon, Abandon::ImageInvalid | Abandon::ImageMissing | Abandon::ImageMismatch | Abandon::BootConflict) {
+            update_status(cx).0
+        } else {
+            fmt::update_value(l, &s.update)
+        };
+    }
+    if s.newest().is_some_and(|r| fmt::newer_system(cx.info.os_version.as_deref(), &r.version)) {
         return l.pick(texts::update::NEW_VERSION);
     }
     fmt::update_value(l, &s.update)
@@ -631,7 +677,7 @@ pub fn specs(cx: &Ctx) -> Frame {
     let mut boot = Vec::new();
     if let Some(s) = i.slot {
         boot.push((l.pick(texts::slot::CURRENT), s.letter().to_string()));
-        boot.push((l.pick(texts::page::UPDATE), fmt::snapshot(l, &i.snapshot).to_string()));
+        boot.push((l.pick(texts::page::UPDATE), update_status(cx).0.to_string()));
     }
     if let Some(unlocked) = i.boot.unlocked {
         let state = if unlocked { texts::specs::UNLOCKED } else { texts::specs::LOCKED };
@@ -886,8 +932,11 @@ pub fn install(cx: &Ctx) -> Frame {
         widgets::section(&mut c, t, f, y, ways)
     };
     let mut rows = Vec::new();
-    if let Some(note) = fmt::snapshot_note(l, &i.snapshot) {
-        rows.push(Row::new(fmt::snapshot(l, &i.snapshot)).icon(ORANGE, Icon::Layers).subtitle(note).trail(Trail::None));
+    let pending = cx.state.update_outstanding(i.snapshot);
+    let (title, detail) = update_status(cx);
+    if pending {
+        let row = Row::new(title).icon(ORANGE, Icon::Layers);
+        rows.push(detail.as_deref().map_or(row, |note| row.subtitle(note)));
     }
     // Internal storage opens with the data partition, which the decrypt
     // page opens or tells why it does not.
@@ -910,9 +959,17 @@ pub fn install(cx: &Ctx) -> Frame {
     rows.push(Row::new(install_title(l, Source::File(Place::UsbDrive))).icon(PURPLE, Icon::UsbDrive).subtitle(l.pick(usb)));
     let sideload = l.pick(texts::install::SIDELOAD);
     rows.push(Row::new(install_title(l, Source::Computer)).icon(GREEN, Icon::Usb).subtitle(sideload));
+    let mut actions = Vec::new();
+    if pending {
+        actions.push(Action::Open(Screen::Update));
+    }
+    actions.extend([from_storage, Action::Open(Screen::Choose(Place::UsbDrive)), Action::Sideload]);
+    if data.storage_open() {
+        rows.push(Row::new(l.pick(texts::install::DOWNLOADS)).icon(GREEN, Icon::Folder).subtitle(DOWNLOADS));
+        actions.push(Action::BrowseDownloads);
+    }
     let methods = widgets::list(&mut c, t, f, y, &rows);
-    let from_usb = Action::Open(Screen::Choose(Place::UsbDrive));
-    let mut out = hits(&methods.rows[methods.rows.len() - 3..], &[from_storage, from_usb, Action::Sideload]);
+    let mut out = hits(&methods.rows, &actions);
     // A phone that can hold a second system installs one from here too.
     let what = l.pick(match cx.state.dual_boot {
         true => texts::install::WHAT_WITH_SECOND_SYSTEM,
@@ -1209,7 +1266,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                     // runs from, which is shown with nothing to pick; super
                     // is in no slot.
                     let bottom = match chosen.place {
-                        FlashPlace::Slotted => {
+                        FlashPlace::Slotted if i.snapshot == SnapshotState::None => {
                             let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
                             let titles = Pick::ALL.map(|p| pick_title(l, p, i.slot));
                             let rows: Vec<Row> =
@@ -1218,7 +1275,7 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                             out.extend(hits(&picks.rows, &Pick::ALL.map(Action::FlashSlots)));
                             picks.bottom
                         }
-                        FlashPlace::Logical => {
+                        FlashPlace::Logical | FlashPlace::Slotted => {
                             let y = widgets::section(&mut c, t, f, parts.bottom, l.pick(texts::slot::TITLE));
                             let title = pick_title(l, Pick::Current, i.slot);
                             widgets::list(&mut c, t, f, y, &[Row::new(&title).trail(Trail::Check(true))]).bottom
@@ -1259,6 +1316,14 @@ fn installing_on(cx: &Ctx, mut c: Canvas) -> (Canvas, Vec<Hit>, Option<Rows>, f3
                 (title, GREEN, Icon::Install, detail, Confirm::Install)
             };
             let y = widgets::list(&mut c, t, f, top, &[standing(&title, color, icon, &detail)]).bottom;
+            let y = if s.can_offer_reboot() {
+                let option = Row::new(l.pick(texts::install::REBOOT_ONCE)).trail(Trail::Switch(s.reboot_once));
+                let rows = widgets::list(&mut c, t, f, y + t.m.card_gap, &[option]);
+                out.extend(hits(&rows.rows, &[Action::RebootOnce]));
+                rows.bottom
+            } else {
+                y
+            };
             let (label, danger) = confirm_label(which, cx.state);
             let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
             out.push(Hit { rect: track, action: Action::Confirm(which) });
@@ -1412,6 +1477,7 @@ fn finished(
         Source::Asked { .. } => (Row::new(l.pick(choose_another)).icon(GREEN, Icon::Folder), Action::Open(Screen::Install)),
         Source::Rescue => (Row::new(l.pick(installed::LEAVE_RESCUE)).icon(GREEN, Icon::Usb), Action::Back),
     };
+    let review = Row::new(l.pick(texts::update::abandon::REVIEW)).icon(ORANGE, Icon::Layers);
     let restart = Row::new(l.pick(installed::REBOOT_TO_SYSTEM)).icon(ORANGE, Icon::Power);
     let done = l.pick(installed::INSTALLED);
     let nothing_written = l.pick(installed::NOTHING_WRITTEN);
@@ -1467,24 +1533,46 @@ fn finished(
             next.bottom
         }
         Outcome::Refused(r) => {
-            let reason = fmt::refusal(l, r, &cx.info.codename, source, cx.state.zone());
+            let pending = matches!(r, Refusal::Pending(_));
+            let reason = if pending && cx.state.update != Standing::None {
+                texts::install::refused::pending(l, update_status(cx).0)
+            } else {
+                fmt::refusal(l, r, &cx.info.codename, source, cx.state.zone())
+            };
             let y = widgets::list(c, t, f, top, &[standing(l.pick(installed::CANT_INSTALL), ORANGE, Icon::Install, &reason)]).bottom;
             // What the system asked for and did not go in leaves the phone
             // where it was, from which it may go back to the system.
-            let (rows, acts) = match source {
+            let (mut rows, mut acts) = match source {
                 Source::Asked { .. } => (vec![again, restart], vec![another, Action::RebootTo(Target::System)]),
                 _ => (vec![again], vec![another]),
             };
+            if pending && source != Source::Rescue {
+                rows.insert(0, review);
+                acts.insert(0, Action::Open(Screen::Update));
+            }
             let next = widgets::list(c, t, f, y + gap, &rows);
             out.extend(hits(&next.rows, &acts));
             let y = widgets::footnote(c, t, f, next.bottom, nothing_written);
             afterwards_of(c, cx, y, false)
         }
         Outcome::Failed(failure) => {
-            let (what, detail) = fmt::failure(l, failure, source);
+            let (mut what, detail) = fmt::failure(l, failure, source);
+            if let skyward_install::Failure::Engine(_) = failure
+                && let Some(issue) = &cx.state.engine_issue
+            {
+                what = fmt::engine_issue(l, issue);
+            }
             let y = widgets::list(c, t, f, top, &[standing(l.pick(installed::FAILED), RED, Icon::Install, &what)]).bottom;
-            let next = widgets::list(c, t, f, y + gap, &[again, restart]);
-            out.extend(hits(&next.rows, &[another, Action::RebootTo(Target::System)]));
+            let ota = cx.state.update_failed || matches!(failure, skyward_install::Failure::Engine(_));
+            let pending = cx.state.update_outstanding(cx.info.snapshot);
+            let mut choices = vec![again, restart];
+            let mut actions = vec![another, Action::RebootTo(Target::System)];
+            if ota && pending && source != Source::Rescue {
+                choices.insert(0, review);
+                actions.insert(0, Action::Open(Screen::Update));
+            }
+            let next = widgets::list(c, t, f, y + gap, &choices);
+            out.extend(hits(&next.rows, &actions));
             // The package is sent again, or installed or flashed again.
             let sent = matches!(source, Source::Computer | Source::Rescue);
             let warning = match (damage, sent) {
@@ -2305,7 +2393,7 @@ pub fn backup_job(cx: &Ctx) -> Frame {
 /// Tools for the experienced.
 pub fn advanced(cx: &Ctx) -> Frame {
     let (t, f, l) = (cx.t, cx.f, cx.state.lang);
-    let mut c = page(cx);
+    let mut c = long_page(cx);
     let top = t.m.content_top;
     let tools = widgets::list(&mut c, t, f, top, &[
         Row::new(l.pick(texts::page::FILES)).icon(BLUE, Icon::Folder),
@@ -2315,7 +2403,7 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Row::new(l.pick(texts::page::LOGS)).icon(ORANGE, Icon::Log),
         Row::new(l.pick(texts::page::UPDATE)).icon(GREEN, Icon::Layers).trail(Trail::Value(update_value(cx))),
     ]);
-    let out = hits(&tools.rows, &[
+    let mut out = hits(&tools.rows, &[
         Action::Open(Screen::Files),
         Action::Open(Screen::Terminal),
         Action::Open(Screen::Relabel),
@@ -2323,7 +2411,17 @@ pub fn advanced(cx: &Ctx) -> Frame {
         Action::Open(Screen::Logs),
         Action::Open(Screen::Update),
     ]);
-    Frame::new(t, c, out, l.pick(texts::page::ADVANCED), top)
+    // These are shortcuts, never independent ways of changing a slot or unmapping super.
+    let mut bottom = tools.bottom;
+    if cx.info.slot.is_some() {
+        let more = widgets::list(&mut c, t, f, bottom + t.m.card_gap, &[
+            Row::new(l.pick(texts::slot::BOOT_SLOT)).icon(BLUE, Icon::Layers),
+            Row::new(l.pick(texts::page::MOUNT)).icon(PURPLE, Icon::Mount),
+        ]);
+        out.extend(hits(&more.rows, &[Action::Open(Screen::Slot), Action::Open(Screen::Mount)]));
+        bottom = more.bottom;
+    }
+    Frame::new(t, fit(c, t, bottom), out, l.pick(texts::page::ADVANCED), top)
 }
 
 /// Giving the data partition's files the SELinux labels the installed
@@ -2617,11 +2715,18 @@ pub fn update(cx: &Ctx) -> Frame {
     let mut c = long_page(cx);
     let top = t.m.content_top;
     let mut out = Vec::new();
+    if s.abandoning {
+        let y = widgets::progress_card(&mut c, t, f, top, l.pick(texts::update::abandon::BUSY), "", None);
+        return Frame { back: false, ..Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top) };
+    }
     if let Standing::Merging(done) = s.update {
         let share = done as f32;
         let detail = texts::common::share_done(l, percent(share));
         let y = widgets::progress_card(&mut c, t, f, top, l.pick(texts::snapshot::MERGING), &detail, Some(share));
-        let y = widgets::footnote(&mut c, t, f, y, l.pick(texts::update::MERGING_NOTE));
+        let mut y = widgets::footnote(&mut c, t, f, y, l.pick(texts::update::MERGING_NOTE));
+        if let Some(note) = s.abandon_note() {
+            y = widgets::footnote(&mut c, t, f, y, note);
+        }
         return Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top);
     }
     let mut y = top;
@@ -2629,16 +2734,44 @@ pub fn update(cx: &Ctx) -> Frame {
         y = widgets::section_first(&mut c, t, f, y, l.pick(texts::common::THIS_PHONE));
         y = widgets::info_card(&mut c, t, f, y, &[(l.pick(texts::update::CURRENT_VERSION), v.clone())]);
     }
-    if s.update_server {
+    // An unfinished update comes before the online offer, not below its
+    // download notes. No package is consumed by checking or abandoning it.
+    let first = s.update_outstanding(i.snapshot) || s.retry_package.is_some() || s.engine_issue.is_some() || matches!(s.abandon, Abandon::Cleared | Abandon::Reclaiming);
+    if first {
+        y = update_card(&mut c, cx, y, &mut out);
+    }
+    if let Some((path, _)) = &s.retry_package {
+        let name = s.package_name.as_deref().unwrap_or(path);
+        let ready = s.can_start_update() && i.snapshot == SnapshotState::None && s.retry_available();
+        let row = if ready {
+            Row::new(l.pick(texts::update::abandon::RECHECK_PACKAGE))
+        } else {
+            Row::new(l.pick(texts::installing::PACKAGE)).trail(Trail::None)
+        };
+        let package = widgets::list(&mut c, t, f, y + t.m.card_gap, &[row.subtitle(name)]);
+        if ready {
+            out.extend(hits(&package.rows, &[Action::RetryUpdate]));
+        }
+        y = package.bottom;
+    }
+    if s.update_server && (s.retry_package.is_none() || s.downloading()) {
         let online_update = l.pick(texts::update::ONLINE);
         y = if y == top { widgets::section_first(&mut c, t, f, y, online_update) } else { widgets::section(&mut c, t, f, y, online_update) };
         y = online(&mut c, cx, y, &mut out);
     }
-    let next = match &s.boot_slots {
-        Some(Ok(slots)) => Some(slots.active),
-        _ => None,
-    };
-    let (title, detail) = fmt::update(l, &s.update, next);
+    if !first {
+        y = update_card(&mut c, cx, y, &mut out);
+    }
+    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top)
+}
+
+fn update_card(c: &mut Canvas, cx: &Ctx, mut y: f32, out: &mut Vec<Hit>) -> f32 {
+    use texts::update::abandon;
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let (title, detail) = update_status(cx);
+    if let Some(issue) = &s.engine_issue {
+        y = widgets::footnote(c, t, f, y, &fmt::engine_issue(l, issue));
+    }
     let color = match s.update {
         Standing::None => SLATE,
         Standing::Merged => GREEN,
@@ -2649,16 +2782,75 @@ pub fn update(cx: &Ctx) -> Frame {
     if let Some(detail) = &detail {
         row = row.subtitle(detail);
     }
-    let merging = l.pick(texts::update::MERGING);
-    y = if y == top { widgets::section_first(&mut c, t, f, y, merging) } else { widgets::section(&mut c, t, f, y, merging) };
-    y = widgets::list(&mut c, t, f, y, &[row]).bottom;
-    if s.update == Standing::Waiting {
-        let (label, danger) = confirm_label(Confirm::Merge, cx.state);
-        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
-        out.push(Hit { rect: track, action: Action::Confirm(Confirm::Merge) });
-        y = widgets::footnote(&mut c, t, f, track.y + track.h, l.pick(texts::update::CANT_GO_BACK));
+    let heading = l.pick(match s.update {
+        Standing::Waiting | Standing::Compressed | Standing::UserspaceMerge | Standing::NeedsReboot | Standing::Merged | Standing::Failed(_) => texts::update::MERGING,
+        _ => texts::page::UPDATE,
+    });
+    y = if y == t.m.content_top { widgets::section_first(c, t, f, y, heading) } else { widgets::section(c, t, f, y, heading) };
+    y = widgets::list(c, t, f, y, &[row]).bottom;
+    if let Some(note) = s.abandon_note() {
+        y = widgets::footnote(c, t, f, y, note);
     }
-    Frame::new(t, fit(c, t, y), out, l.pick(texts::page::UPDATE), top)
+    if let (Some(current), Some(Ok(slots))) = (cx.info.slot, &s.boot_slots) {
+        let mut facts = format!("{} {} · {} {}", l.pick(texts::slot::CURRENT), current.letter(),
+            l.pick(texts::reboot::NEXT_BOOT), slots.active.letter());
+        if s.update == Standing::Writing && s.abandon == Abandon::Ready {
+            facts.push_str(" · ");
+            facts.push_str(l.pick(abandon::NO_MERGE));
+        }
+        y = widgets::footnote(c, t, f, y, &facts);
+    }
+    {
+        let mut rows = Vec::new();
+        let mut actions = Vec::new();
+        if s.can_abandon() {
+            rows.push(Row::new(l.pick(abandon::TITLE)).tint(t.pal.danger));
+            actions.push(Action::Open(Screen::AbandonUpdate));
+        }
+        rows.push(Row::new(l.pick(abandon::REFRESH)).trail(Trail::None));
+        actions.push(Action::RefreshUpdate);
+        if s.engine_issue.is_some() || matches!(s.update, Standing::Failed(_) | Standing::Unknown) {
+            rows.push(Row::new(l.pick(texts::page::LOGS)));
+            actions.push(Action::Open(Screen::Logs));
+        }
+        let controls = widgets::list(c, t, f, y + t.m.card_gap, &rows);
+        out.extend(hits(&controls.rows, &actions));
+        y = controls.bottom;
+    }
+    if s.can_merge() {
+        let (label, danger) = confirm_label(Confirm::Merge, s);
+        let track = widgets::confirm(c, t, f, y + t.m.dp(28.0), label, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::Merge) });
+        y = widgets::footnote(c, t, f, track.y + track.h, l.pick(texts::update::CANT_GO_BACK));
+    }
+    y
+}
+
+/// A tap alone cannot cancel an update. The runtime checks eligibility
+/// afresh before this track is drawn, and again before doing any work.
+fn abandon_update(cx: &Ctx) -> Frame {
+    let (t, f, s, l) = (cx.t, cx.f, cx.state, cx.state.lang);
+    let mut c = long_page(cx);
+    let mut out = Vec::new();
+    let top = t.m.content_top;
+    let (title, danger) = confirm_label(Confirm::AbandonUpdate, s);
+    let mut y = top;
+    if let Some(current) = cx.info.slot {
+        let facts = [
+            (l.pick(texts::slot::CURRENT), current.letter().to_owned()),
+            (l.pick(texts::page::UPDATE), texts::slot::named(l, current.other().letter())),
+        ];
+        y = widgets::info_card(&mut c, t, f, y, &facts) + t.m.card_gap;
+    }
+    y = widgets::paragraph(&mut c, t, f, y, l.pick(texts::update::abandon::NOTE));
+    if s.can_abandon() {
+        let track = widgets::confirm(&mut c, t, f, y + t.m.dp(24.0), title, danger, s.confirm);
+        out.push(Hit { rect: track, action: Action::Confirm(Confirm::AbandonUpdate) });
+        y = track.y + track.h;
+    }
+    let cancel = widgets::list(&mut c, t, f, y + t.m.card_gap, &[Row::new(l.pick(texts::common::CANCEL)).trail(Trail::None)]);
+    out.extend(hits(&cancel.rows, &[Action::Back]));
+    Frame::new(t, fit(c, t, cancel.bottom), out, title, top)
 }
 
 /// Asking the update server for the newest system, then its full package:
@@ -2683,8 +2875,15 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
             };
         }
     };
-    let newer = i.os_version.as_deref() != Some(release.version.as_str());
-    let title = if newer { texts::update::new_version_named(l, &release.version) } else { l.pick(texts::update::UP_TO_DATE).to_string() };
+    let title = if fmt::newer_system(i.os_version.as_deref(), &release.version) {
+        texts::update::new_version_named(l, &release.version)
+    } else if i.os_version.as_ref() == Some(&release.version) {
+        l.pick(texts::update::UP_TO_DATE).to_string()
+    } else {
+        // A retained zip is still useful. An unknown build or a different
+        // channel, region or suffix is not evidence of an upgrade.
+        release.version.clone()
+    };
     let size = match release.length {
         Some(length) => fmt::file_size(length),
         None => fmt::package_size(&release.size),
@@ -2706,11 +2905,14 @@ fn online(c: &mut Canvas, cx: &Ctx, y: f32, out: &mut Vec<Hit>) -> f32 {
             }
             y = stop.bottom;
         }
-        (_, Have::Whole(_)) => {
+        (_, Have::Whole(_)) if s.can_start_update() && i.snapshot == SnapshotState::None => {
             let row = Row::new(l.pick(texts::page::INSTALL)).subtitle(l.pick(texts::update::DOWNLOADED_TO_STORAGE));
             let install = widgets::list(c, t, f, y + t.m.card_gap, &[row]);
             out.extend(hits(&install.rows, &[Action::InstallDownloaded]));
             y = install.bottom;
+        }
+        (_, Have::Whole(_)) => {
+            y = widgets::footnote(c, t, f, y, l.pick(texts::update::DOWNLOADED_TO_STORAGE));
         }
         (job, have) => {
             match job.as_ref().and_then(|j| j.outcome.as_ref()) {

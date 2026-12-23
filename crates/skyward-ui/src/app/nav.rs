@@ -132,6 +132,7 @@ impl App {
         // and the backups; the reset page has already looked for both.
         match self.screen() {
             Screen::Restore => fx.push(self.find_backups()),
+            Screen::Update if left == Screen::Installing => fx.push(Effect::ReadUpdate),
             s @ (Screen::Wipe | Screen::FactoryReset) if left != Screen::FactoryReset => fx.extend(self.arrive_at(s)),
             Screen::Filesystem | Screen::Filesystems if left == Screen::PartWork => fx.push(Effect::ReadFilesystems),
             _ => {}
@@ -146,6 +147,11 @@ impl App {
     pub(super) fn try_leave(&mut self, screen: Screen, climb: bool, now: u64, fx: &mut Vec<Effect>) -> bool {
         let l = self.state.lang;
         match screen {
+            Screen::Update if self.state.abandoning => {
+                self.say(l.pick(texts::update::abandon::BUSY), now);
+                return false;
+            }
+            Screen::Update => self.state.retry_package = None,
             Screen::Mount => self.state.mount_failure = None,
             // A slot picked and not switched to is put down.
             Screen::Slot => self.state.next_slot = None,
@@ -344,6 +350,9 @@ impl App {
                 Install::Finished { .. } | Install::Wiped(_) => self.state.install = Install::Idle,
                 Install::Idle | Install::Ending => {}
             }
+            if self.stack.iter().rev().nth(1).is_none_or(|s| s.0 != Screen::Update) {
+                self.state.retry_package = None;
+            }
         }
         true
     }
@@ -393,7 +402,7 @@ impl App {
             // it opens, once a network is joined and nothing has been heard.
             Screen::Update => {
                 let mut fx = vec![Effect::ReadUpdate];
-                if self.state.update_server && matches!(self.state.check, Check::Idle | Check::Failed(_)) && self.state.online() {
+                if self.state.retry_package.is_none() && self.state.can_start_update() && self.state.update_server && matches!(self.state.check, Check::Idle | Check::Failed(_)) && self.state.online() {
                     self.state.check = Check::Asking;
                     fx.push(Effect::CheckUpdate);
                 }

@@ -87,33 +87,33 @@ orange = "Arancione · Sbloccato, sistema non verificato"
 red = "Rosso · Verifica non riuscita"
 
 [snapshot]
-none = "Nessun aggiornamento in attesa di unione"
-written = "Aggiornamento scritto, in attesa di unione"
+none = "Nessun aggiornamento di sistema in sospeso"
+written = "Aggiornamento di sistema non completato"
 merging = "Unione dell'aggiornamento in corso"
 failed = "Unione dell'aggiornamento non riuscita"
-unreadable = "Impossibile leggere lo stato dell'aggiornamento"
+unreadable = "Impossibile confermare lo stato dell'aggiornamento"
 
 [snapshot.flash]
-until_merged = "Le partizioni in super non vengono flashate finché l'aggiornamento non è unito"
+until_merged = "Non è possibile flashare le partizioni in super finché un aggiornamento di sistema è in sospeso"
 until_dealt_with = "Le partizioni in super non vengono flashate finché il sistema non gestisce l'aggiornamento"
 until_read = "Le partizioni in super non vengono flashate finché non si può leggere lo stato dell'aggiornamento"
 
 [snapshot.slot]
-until_merged = "Lo slot di avvio non viene cambiato finché l'aggiornamento non è unito."
+until_merged = "Non è possibile cambiare lo slot di avvio finché un aggiornamento di sistema è in sospeso."
 until_dealt_with = "Lo slot di avvio non viene cambiato finché il sistema non gestisce l'aggiornamento."
 until_read = "Lo slot di avvio non viene cambiato finché non si può leggere lo stato dell'aggiornamento."
 
 [snapshot.second_system]
-until_merged = "Il secondo sistema non si avvia finché l'aggiornamento di sistema non è unito. Avvia prima il sistema principale e lascia che l'aggiornamento venga unito."
+until_merged = "Il secondo sistema non può avviarsi finché un aggiornamento è in sospeso. Verifica prima lo stato dell'aggiornamento nel sistema principale."
 until_dealt_with = "Il secondo sistema non si avvia finché il sistema principale non gestisce l'aggiornamento."
 until_read = "Il secondo sistema non si avvia finché non si può leggere lo stato dell'aggiornamento."
 
 [snapshot.script]
-unmerged = "L'unione di un aggiornamento di sistema non è terminata. Uno zip flashabile che riscrive le partizioni in super impedisce per sempre all'aggiornamento di terminare."
+unmerged = "Un aggiornamento di sistema non è terminato. Flashare uno zip che riscrive le partizioni in super potrebbe impedirne il completamento."
 failed = "L'unione di un aggiornamento di sistema non è riuscita e deve occuparsene il sistema. Uno zip flashabile che riscrive le partizioni in super impedisce per sempre all'aggiornamento di terminare."
 
 [snapshot.backup]
-until_merged = "Il backup delle partizioni di sistema non viene eseguito finché l'aggiornamento non è unito"
+until_merged = "Non è possibile eseguire il backup delle partizioni di sistema finché un aggiornamento è in sospeso"
 until_dealt_with = "Il backup delle partizioni di sistema non viene eseguito finché il sistema non gestisce l'aggiornamento"
 until_read = "Il backup delle partizioni di sistema non viene eseguito finché non si può leggere lo stato dell'aggiornamento"
 
@@ -140,8 +140,8 @@ unfinished = "Impossibile completare il cambio di sistema interrotto l'ultima vo
 
 [backup.refused]
 room = "Spazio di archiviazione insufficiente. Il backup richiede {needed} e sono disponibili {free}."
-backup_until_merged = "Il backup delle partizioni di sistema non viene eseguito finché l'aggiornamento non è unito. Puoi vederlo in “Avanzate > Aggiornamento di sistema”."
-restore_until_merged = "Le partizioni di avvio e di sistema non vengono ripristinate finché l'aggiornamento non è unito. Puoi vederlo in “Avanzate > Aggiornamento di sistema”."
+backup_until_merged = "Non è possibile eseguire il backup delle partizioni di sistema finché un aggiornamento è in sospeso. Controlla lo stato in “Avanzate > Aggiornamento di sistema”."
+restore_until_merged = "Non è possibile ripristinare le partizioni di avvio e di sistema finché un aggiornamento è in sospeso. Controlla lo stato in “Avanzate > Aggiornamento di sistema”."
 backup_until_dealt_with = "Unione dell'aggiornamento non riuscita. Il backup delle partizioni di sistema non viene eseguito finché il sistema non gestisce l'aggiornamento."
 restore_until_dealt_with = "Unione dell'aggiornamento non riuscita. Le partizioni di avvio e di sistema non vengono ripristinate finché il sistema non gestisce l'aggiornamento."
 backup_until_read = "Il backup delle partizioni di sistema non viene eseguito finché non si può leggere lo stato dell'aggiornamento."
@@ -150,10 +150,41 @@ other_phone = "Questo backup proviene da un altro dispositivo ({device}) e non p
 resized = "Le dimensioni di {name} non sono più quelle del momento del backup, quindi il sistema potrebbe essere stato aggiornato. Le partizioni di sistema del backup non possono essere ripristinate sul sistema attuale."
 older_android = "La partizione data di questo backup proviene da Android {was}, e questo telefono usa Android {now}. Un Android precedente non può leggerla, quindi non può essere ripristinata."
 
+[update.abandon]
+deferred = "Immagini temporanee disattivate. Lo spazio sarà recuperato in seguito. Il controllo può continuare."
+review = "Controlla aggiornamento precedente"
+recheck_package = "Ricontrolla pacchetto originale"
+last_failure = "Ultima installazione non riuscita"
+cow_failure = "Impossibile aprire il dispositivo snapshot"
+cancel_failed = "Annullamento incompleto"
+title = "Annulla questo aggiornamento"
+note = "L'aggiornamento di sistema verrà annullato. Il pacchetto scaricato verrà conservato e non verrà installato automaticamente."
+refresh = "Ricontrolla lo stato"
+unavailable = "Questo ambiente di ripristino non consente di annullare gli aggiornamenti di sistema."
+in_use = "Il sistema attuale usa gli snapshot dell'aggiornamento, quindi non è possibile annullarlo."
+unsafe_slot = "Non è possibile confermare che il sistema originale possa avviarsi in sicurezza. Impossibile annullare l'aggiornamento."
+unknown = "Lo stato dell'aggiornamento è incerto. Ricontrollalo prima di annullare l'aggiornamento."
+needs_system = "Sono ancora presenti immagini temporanee. Per ora non è possibile installare. Non serve riavviare più volte."
+failed = "Impossibile confermare l'annullamento. Ricontrolla lo stato."
+cleared = "Aggiornamento annullato. Il pacchetto scaricato è stato conservato."
+busy = "Annullamento dell'aggiornamento"
+checked = "Stato ricontrollato"
+unchanged = "Stato ricontrollato. Nessuna modifica."
+check_failed = "Controllo non completato. Verifica il motivo."
+image_missing = "Manca la tabella delle immagini degli snapshot necessaria per l'aggiornamento. Non è possibile confermare se si può annullare."
+image_mismatch = "Gli snapshot non corrispondono all'elenco delle immagini. Per ora non è possibile annullare l'aggiornamento."
+image_invalid = "Impossibile verificare la tabella delle immagini degli snapshot. Per ora non è possibile annullare l'aggiornamento."
+boot_conflict = "I dati di controllo dell'avvio non corrispondono ai dati dell'aggiornamento. Per ora non è possibile installare."
+reclaimed_later = "Aggiornamento annullato. Lo spazio temporaneo non è ancora stato liberato."
+orphan = "Non ci sono aggiornamenti in corso, ma restano immagini temporanee."
+no_merge = "Nessuna unione rilevata"
+local_record = "Questo è un aggiornamento registrato sul dispositivo, non un aggiornamento online."
+
 [update.standing]
-records_unread = "Impossibile leggere i dati dell'aggiornamento in /metadata"
-not_written = "Aggiornamento non scritto del tutto"
-goes_on_in_system = "L'installazione prosegue all'avvio del sistema"
+needs_reboot = "Riavvio necessario per terminare"
+records_unread = "Ricontrolla lo stato prima di riprovare l'installazione"
+not_written = "Aggiornamento di sistema non completato"
+goes_on_in_system = "Sul dispositivo è registrato un aggiornamento non completato"
 installed = "Aggiornamento installato"
 starts_and_merges = "Dopo il riavvio il nuovo sistema parte dallo slot {slot} e, una volta avviato, viene unito"
 reboot_from_system = "Riavvia da “Aggiornamento di sistema” nel sistema per avviare il nuovo sistema dello slot {slot}"
@@ -167,7 +198,7 @@ cleared_next_start = "I file lasciati dall'aggiornamento vengono rimossi al pros
 
 [update.value]
 none = "Nessuno"
-not_written = "Non scritto del tutto"
+not_written = "Non completato"
 installed = "Installato"
 waiting = "In attesa di unione"
 merging = "Unione in corso"
@@ -217,7 +248,7 @@ settings = "Impossibile cancellare account, impostazioni e dati di sistema."
 storage = "Impossibile cancellare la memoria interna."
 
 [wipe.stopped]
-update_unfinished = "L'aggiornamento di sistema dello slot attuale non è terminato, quindi per ora non si può cancellare nulla. Uniscilo in “Avanzate > Aggiornamento di sistema”, quindi riprova."
+update_unfinished = "L'aggiornamento di sistema nello slot attuale non è terminato, quindi per ora non si può cancellare nulla. Controlla lo stato in “Avanzate > Aggiornamento di sistema” prima di riprovare."
 update_merging = "È in corso l'unione di un aggiornamento di sistema, quindi per ora non si può cancellare nulla. Puoi vederla in “Avanzate > Aggiornamento di sistema”; riprova al termine dell'unione."
 update_failed = "L'unione di un aggiornamento di sistema non è riuscita, quindi per ora non si può cancellare nulla. Avvia il sistema perché se ne occupi, quindi riprova."
 not_rebuilt = "Il sistema di questo telefono non ricrea all'avvio una partizione data svuotata, quindi non può essere cancellata."
@@ -368,7 +399,7 @@ older = "Data di compilazione di questo pacchetto: {package}, precedente a quell
 older_patch = "La patch di sicurezza di questo pacchetto è {package}, più vecchia di quella del sistema attuale ({installed})."
 no_partition = "Questo telefono non ha una partizione su cui flashare questa immagine."
 battery = "Batteria: {level}%. Ricaricala oltre {least}%, quindi riprova."
-pending = "{standing}. Riavvia nel sistema per completare l'ultimo aggiornamento, quindi riprova."
+pending = "{standing}. Controlla lo stato in “Avanzate > Aggiornamento di sistema” prima di riprovare."
 old_host = "La versione di adb sul computer è troppo vecchia. Aggiorna Android SDK Platform-Tools, quindi riprova."
 unsigned = "Questo zip non è firmato. Disattiva “Verifica firme degli zip”, quindi riprova."
 unverified = "La firma di questo zip non ha superato la verifica. Disattiva “Verifica firme degli zip”, quindi riprova."
@@ -734,6 +765,8 @@ many = "Riprova tra {n} secondi"
 other = "Riprova tra {n} secondi"
 
 [install]
+downloads = "ROM scaricate"
+reboot_once = "Riavvia dopo l’installazione riuscita"
 current_system = "Sistema attuale"
 security_patch = "Patch di sicurezza"
 slot_detail = "{slot}, e un aggiornamento di sistema viene installato nello slot {other}"

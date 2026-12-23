@@ -87,33 +87,33 @@ orange = "Orange · Entsperrt, das System wird nicht verifiziert"
 red = "Rot · Verifizierung fehlgeschlagen"
 
 [snapshot]
-none = "Kein Update wartet auf den Merge"
-written = "Update geschrieben, wartet auf den Merge"
+none = "Kein ausstehendes Systemupdate"
+written = "Systemupdate noch nicht abgeschlossen"
 merging = "Update wird gemergt"
 failed = "Update-Merge fehlgeschlagen"
-unreadable = "Update-Status nicht lesbar"
+unreadable = "Update-Status konnte nicht bestätigt werden"
 
 [snapshot.flash]
-until_merged = "Partitionen in super werden erst nach dem Merge des Updates geflasht"
+until_merged = "Solange ein Systemupdate aussteht, können Partitionen in super nicht geflasht werden"
 until_dealt_with = "Partitionen in super werden erst geflasht, wenn sich das System um das Update gekümmert hat"
 until_read = "Partitionen in super werden erst geflasht, wenn der Update-Status lesbar ist"
 
 [snapshot.slot]
-until_merged = "Der Boot-Slot wird erst nach dem Merge des Updates gewechselt."
+until_merged = "Solange ein Systemupdate aussteht, kann der Boot-Slot nicht gewechselt werden."
 until_dealt_with = "Der Boot-Slot wird erst gewechselt, wenn sich das System um das Update gekümmert hat."
 until_read = "Der Boot-Slot wird erst gewechselt, wenn der Update-Status lesbar ist."
 
 [snapshot.second_system]
-until_merged = "Das Zweitsystem startet erst nach dem Merge des Systemupdates. Starte zuerst das Hauptsystem und warte den Merge des Updates ab."
+until_merged = "Solange ein Systemupdate aussteht, kann das Zweitsystem nicht starten. Prüfe zuerst den Update-Status im Hauptsystem."
 until_dealt_with = "Das Zweitsystem startet erst, wenn sich das Hauptsystem um das Update gekümmert hat."
 until_read = "Das Zweitsystem startet erst, wenn der Update-Status lesbar ist."
 
 [snapshot.script]
-unmerged = "Der Merge eines Systemupdates ist noch nicht abgeschlossen. Ein flashbares Zip, das Partitionen in super überschreibt, verhindert, dass das Update je abgeschlossen wird."
+unmerged = "Ein Systemupdate ist noch nicht abgeschlossen. Wenn eine ZIP-Datei Partitionen in super überschreibt, kann das den Abschluss des Updates verhindern."
 failed = "Der Merge eines Systemupdates ist fehlgeschlagen, und das System muss sich darum kümmern. Ein flashbares Zip, das Partitionen in super überschreibt, verhindert, dass das Update je abgeschlossen wird."
 
 [snapshot.backup]
-until_merged = "Systempartitionen werden erst nach dem Merge des Updates gesichert"
+until_merged = "Solange ein Systemupdate aussteht, können Systempartitionen nicht gesichert werden"
 until_dealt_with = "Systempartitionen werden erst gesichert, wenn sich das System um das Update gekümmert hat"
 until_read = "Systempartitionen werden erst gesichert, wenn der Update-Status lesbar ist"
 
@@ -140,8 +140,8 @@ unfinished = "Der zuletzt unterbrochene Systemwechsel konnte nicht abgeschlossen
 
 [backup.refused]
 room = "Nicht genug Speicherplatz. Die Sicherung braucht {needed}, frei sind {free}."
-backup_until_merged = "Systempartitionen werden erst nach dem Merge des Updates gesichert. Du siehst ihn unter „Erweitert > Systemupdate“."
-restore_until_merged = "Die Boot-Partitionen und Systempartitionen werden erst nach dem Merge des Updates wiederhergestellt. Du siehst ihn unter „Erweitert > Systemupdate“."
+backup_until_merged = "Solange ein Systemupdate aussteht, können Systempartitionen nicht gesichert werden. Den Status findest du unter „Erweitert > Systemupdate“."
+restore_until_merged = "Solange ein Systemupdate aussteht, können Boot- und Systempartitionen nicht wiederhergestellt werden. Den Status findest du unter „Erweitert > Systemupdate“."
 backup_until_dealt_with = "Der Merge des Updates ist fehlgeschlagen. Systempartitionen werden erst gesichert, wenn sich das System darum gekümmert hat."
 restore_until_dealt_with = "Der Merge des Updates ist fehlgeschlagen. Die Boot-Partitionen und Systempartitionen werden erst wiederhergestellt, wenn sich das System darum gekümmert hat."
 backup_until_read = "Systempartitionen werden nicht gesichert, solange der Update-Status nicht lesbar ist."
@@ -150,10 +150,41 @@ other_phone = "Diese Sicherung stammt von einem anderen Gerät ({device}) und ka
 resized = "{name} hat nicht mehr die Größe wie bei der Sicherung, das System wurde also vielleicht aktualisiert. Die Systempartitionen der Sicherung können nicht auf das aktuelle System wiederhergestellt werden."
 older_android = "Die data-Partition dieser Sicherung stammt von Android {was}, und auf diesem Telefon läuft Android {now}. Ein älteres Android kann sie nicht lesen, sie kann deshalb nicht wiederhergestellt werden."
 
+[update.abandon]
+deferred = "Temporäre Abbilder sind deaktiviert. Die Prüfung kann fortgesetzt werden."
+review = "Letztes Update prüfen"
+recheck_package = "Ursprüngliches Paket erneut prüfen"
+last_failure = "Letzte Systeminstallation fehlgeschlagen"
+cow_failure = "Snapshot-Gerät lässt sich nicht öffnen"
+cancel_failed = "Abbruch unvollständig"
+title = "Dieses Update abbrechen"
+note = "Das Systemupdate wird abgebrochen. Das heruntergeladene Paket bleibt erhalten und wird nicht automatisch installiert."
+refresh = "Status erneut prüfen"
+unavailable = "In dieser Recovery-Umgebung lassen sich Systemupdates nicht abbrechen."
+in_use = "Das aktuelle System benötigt die Update-Snapshots. Das Update kann daher nicht abgebrochen werden."
+unsafe_slot = "Es ist unklar, ob das ursprüngliche System sicher starten kann. Das Update kann daher nicht abgebrochen werden."
+unknown = "Der Update-Status ist unklar. Prüfe ihn erneut, bevor du das Update abbrichst."
+needs_system = "Es sind noch temporäre Images vorhanden. Die Installation ist derzeit nicht möglich. Mehrfache Neustarts sind nicht nötig."
+failed = "Der Abbruch konnte nicht bestätigt werden. Prüfe den Status erneut."
+cleared = "Update abgebrochen. Das heruntergeladene Paket wurde beibehalten."
+busy = "Update wird abgebrochen"
+checked = "Status erneut geprüft"
+unchanged = "Erneut geprüft. Status unverändert."
+check_failed = "Prüfung nicht abgeschlossen. Sieh dir den Grund an."
+image_missing = "Die für das Update erforderliche Snapshot-Image-Tabelle fehlt. Es lässt sich nicht bestätigen, ob das Update abgebrochen werden kann."
+image_mismatch = "Die Snapshots stimmen nicht mit der Image-Liste überein. Das Update kann derzeit nicht abgebrochen werden."
+image_invalid = "Die Snapshot-Image-Tabelle konnte nicht geprüft werden. Das Update kann derzeit nicht abgebrochen werden."
+boot_conflict = "Die Angaben der Bootsteuerung und die Update-Einträge stimmen nicht überein. Die Installation ist derzeit nicht möglich."
+reclaimed_later = "Update abgebrochen. Der temporäre Speicherplatz ist noch nicht freigegeben."
+orphan = "Es läuft kein Update, aber es sind noch temporäre Images vorhanden."
+no_merge = "Kein Merge erkannt"
+local_record = "Das ist ein lokaler Update-Eintrag, kein Online-Update."
+
 [update.standing]
-records_unread = "Die Update-Einträge in /metadata sind nicht lesbar"
-not_written = "Das Update ist nicht vollständig geschrieben"
-goes_on_in_system = "Die Installation geht weiter, sobald das System startet"
+needs_reboot = "Neustart zum Abschließen erforderlich"
+records_unread = "Prüfe den Status erneut, bevor du die Installation wiederholst"
+not_written = "Systemupdate noch nicht abgeschlossen"
+goes_on_in_system = "Auf diesem Gerät ist ein nicht abgeschlossenes Update vermerkt"
 installed = "Update installiert"
 starts_and_merges = "Nach einem Neustart startet das neue System von Slot {slot} und wird danach gemergt"
 reboot_from_system = "Starte im Systemupdate des Systems neu, damit das neue System von Slot {slot} startet"
@@ -217,7 +248,7 @@ settings = "Konten, Einstellungen und Systemdaten konnten nicht gelöscht werden
 storage = "Der interne Speicher konnte nicht gelöscht werden."
 
 [wipe.stopped]
-update_unfinished = "Das Systemupdate des aktuellen Slots ist noch nicht abgeschlossen, deshalb kann noch nichts gelöscht werden. Führe den Merge unter „Erweitert > Systemupdate“ aus und versuche es dann noch einmal."
+update_unfinished = "Das Systemupdate im aktuellen Slot ist noch nicht abgeschlossen. Daher kann noch nichts gelöscht werden. Prüfe den Status unter „Erweitert > Systemupdate“, bevor du es erneut versuchst."
 update_merging = "Ein Systemupdate wird gerade gemergt, deshalb kann noch nichts gelöscht werden. Du siehst den Merge unter „Erweitert > Systemupdate“. Versuche es noch einmal, sobald er abgeschlossen ist."
 update_failed = "Der Merge eines Systemupdates ist fehlgeschlagen, deshalb kann noch nichts gelöscht werden. Starte das System, damit es sich darum kümmert, und versuche es dann noch einmal."
 not_rebuilt = "Das System dieses Telefons legt eine geleerte data-Partition beim Start nicht neu an, deshalb kann sie nicht gelöscht werden."
@@ -365,7 +396,7 @@ older = "Dieses Paket hat das Build-Datum {package} und ist damit älter als das
 older_patch = "Dieses Paket hat den Sicherheitspatch {package} und ist damit älter als das aktuelle System ({installed})."
 no_partition = "Dieses Telefon hat keine Partition, auf die dieses Image geflasht werden kann."
 battery = "Der Akku ist bei {level} %. Lade ihn über {least} % und versuche es dann noch einmal."
-pending = "{standing}. Starte ins System neu, um das letzte Update abzuschließen, und versuche es dann noch einmal."
+pending = "{standing}. Prüfe den Status unter „Erweitert > Systemupdate“, bevor du es erneut versuchst."
 old_host = "Das adb des Computers ist zu alt. Aktualisiere die Android SDK Platform-Tools und versuche es dann noch einmal."
 unsigned = "Dieses Zip ist nicht signiert. Schalte „Zip-Signaturen prüfen“ aus und versuche es dann noch einmal."
 unverified = "Die Signaturprüfung dieses Zips ist fehlgeschlagen. Schalte „Zip-Signaturen prüfen“ aus und versuche es dann noch einmal."
@@ -728,6 +759,8 @@ one = "Versuch es in {n} Sekunde noch einmal"
 other = "Versuch es in {n} Sekunden noch einmal"
 
 [install]
+downloads = "Heruntergeladene ROMs"
+reboot_once = "Nach erfolgreicher Installation neu starten"
 current_system = "Aktuelles System"
 security_patch = "Sicherheitspatch"
 slot_detail = "{slot}, ein Systemupdate wird in Slot {other} installiert"

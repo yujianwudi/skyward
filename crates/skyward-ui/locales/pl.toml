@@ -87,33 +87,33 @@ orange = "Pomarańczowy · Odblokowany, system bez weryfikacji"
 red = "Czerwony · Weryfikacja nieudana"
 
 [snapshot]
-none = "Brak aktualizacji do scalenia"
-written = "Aktualizacja zapisana, czeka na scalenie"
+none = "Brak oczekujących aktualizacji systemu"
+written = "Aktualizacja systemu nie została zakończona"
 merging = "Trwa scalanie aktualizacji"
 failed = "Scalanie aktualizacji nieudane"
-unreadable = "Nie udało się odczytać stanu aktualizacji"
+unreadable = "Nie udało się potwierdzić stanu aktualizacji"
 
 [snapshot.flash]
-until_merged = "Flashowanie partycji w super dopiero po scaleniu aktualizacji"
+until_merged = "Do zakończenia aktualizacji systemu nie można flashować partycji w super"
 until_dealt_with = "Flashowanie partycji w super dopiero po uporaniu się systemu z aktualizacją"
 until_read = "Flashowanie partycji w super dopiero po odczytaniu stanu aktualizacji"
 
 [snapshot.slot]
-until_merged = "Slot startowy nie jest przełączany, dopóki aktualizacja nie zostanie scalona."
+until_merged = "Do zakończenia aktualizacji systemu nie można zmienić slotu startowego."
 until_dealt_with = "Slot startowy nie jest przełączany, dopóki system nie upora się z aktualizacją."
 until_read = "Slot startowy nie jest przełączany, dopóki nie uda się odczytać stanu aktualizacji."
 
 [snapshot.second_system]
-until_merged = "Drugi system nie uruchomi się, dopóki aktualizacja systemu nie zostanie scalona. Najpierw uruchom system główny i poczekaj na scalenie aktualizacji."
+until_merged = "Do zakończenia aktualizacji nie można uruchomić drugiego systemu. Najpierw sprawdź stan aktualizacji w systemie głównym."
 until_dealt_with = "Drugi system nie uruchomi się, dopóki system główny nie upora się z aktualizacją."
 until_read = "Drugi system nie uruchomi się, dopóki nie uda się odczytać stanu aktualizacji."
 
 [snapshot.script]
-unmerged = "Scalanie aktualizacji systemu jeszcze się nie zakończyło. Flashowalny zip, który nadpisuje partycje w super, sprawi, że aktualizacja nigdy się nie zakończy."
+unmerged = "Aktualizacja systemu nie została zakończona. Wgranie pliku zip, który nadpisuje partycje w super, może uniemożliwić jej dokończenie."
 failed = "Scalanie aktualizacji systemu nie powiodło się i system musi się z tym uporać. Flashowalny zip, który nadpisuje partycje w super, sprawi, że aktualizacja nigdy się nie zakończy."
 
 [snapshot.backup]
-until_merged = "Kopia partycji systemowych dopiero po scaleniu aktualizacji"
+until_merged = "Do zakończenia aktualizacji nie można tworzyć kopii zapasowych partycji systemowych"
 until_dealt_with = "Kopia partycji systemowych dopiero po uporaniu się systemu z aktualizacją"
 until_read = "Kopia partycji systemowych dopiero po odczytaniu stanu aktualizacji"
 
@@ -140,8 +140,8 @@ unfinished = "Nie udało się dokończyć przełączania systemów przerwanego o
 
 [backup.refused]
 room = "Za mało miejsca. Kopia zapasowa wymaga {needed}, a wolne jest {free}."
-backup_until_merged = "Kopia partycji systemowych nie jest tworzona, dopóki aktualizacja nie zostanie scalona. Stan widać w „Zaawansowane > Aktualizacja systemu”."
-restore_until_merged = "Partycje rozruchowe i systemowe nie są przywracane, dopóki aktualizacja nie zostanie scalona. Stan widać w „Zaawansowane > Aktualizacja systemu”."
+backup_until_merged = "Do zakończenia aktualizacji nie można tworzyć kopii zapasowych partycji systemowych. Sprawdź stan w sekcji „Zaawansowane > Aktualizacja systemu”."
+restore_until_merged = "Do zakończenia aktualizacji nie można przywracać partycji rozruchowych ani systemowych. Sprawdź stan w sekcji „Zaawansowane > Aktualizacja systemu”."
 backup_until_dealt_with = "Scalanie aktualizacji nie powiodło się. Kopia partycji systemowych nie jest tworzona, dopóki system się z tym nie upora."
 restore_until_dealt_with = "Scalanie aktualizacji nie powiodło się. Partycje rozruchowe i systemowe nie są przywracane, dopóki system się z tym nie upora."
 backup_until_read = "Kopia partycji systemowych nie jest tworzona, gdy nie można odczytać stanu aktualizacji."
@@ -150,10 +150,41 @@ other_phone = "Ta kopia zapasowa pochodzi z innego urządzenia ({device}) i nie 
 resized = "{name}: rozmiar jest inny niż w chwili tworzenia kopii zapasowej, więc system mógł zostać zaktualizowany. Partycji systemowych z tej kopii nie można przywrócić do bieżącego systemu."
 older_android = "Partycja data w tej kopii pochodzi z Androida {was}, a ten telefon działa na Androidzie {now}. Starszy Android jej nie odczyta, więc nie można jej przywrócić."
 
+[update.abandon]
+deferred = "Obrazy tymczasowe wyłączone. Miejsce zostanie odzyskane później. Można kontynuować sprawdzanie."
+review = "Sprawdź poprzednią aktualizację"
+recheck_package = "Sprawdź ponownie pierwotny pakiet"
+last_failure = "Poprzednia instalacja nie powiodła się"
+cow_failure = "Nie można otworzyć urządzenia migawki"
+cancel_failed = "Nie ukończono anulowania"
+title = "Anuluj tę aktualizację"
+note = "Aktualizacja systemu zostanie anulowana. Pobrany pakiet zostanie zachowany i nie zainstaluje się automatycznie."
+refresh = "Sprawdź stan ponownie"
+unavailable = "W tym środowisku odzyskiwania nie można anulować aktualizacji systemu."
+in_use = "Bieżący system korzysta z migawek aktualizacji, więc nie można jej anulować."
+unsafe_slot = "Nie udało się potwierdzić, czy można bezpiecznie uruchomić poprzedni system. Na razie nie można anulować aktualizacji."
+unknown = "Stan aktualizacji jest niejasny. Sprawdź go ponownie przed anulowaniem."
+needs_system = "Pozostały obrazy tymczasowe, więc instalacja nie jest teraz możliwa. Nie trzeba wielokrotnie uruchamiać urządzenia ponownie."
+failed = "Nie udało się potwierdzić anulowania aktualizacji. Sprawdź stan ponownie."
+cleared = "Anulowano aktualizację. Pobrany pakiet został zachowany."
+busy = "Anulowanie aktualizacji"
+checked = "Sprawdzono stan ponownie"
+unchanged = "Sprawdzono ponownie. Stan bez zmian."
+check_failed = "Nie ukończono sprawdzania. Zobacz przyczynę."
+image_missing = "Brakuje tabeli obrazów migawek wymaganej do aktualizacji. Nie można ustalić, czy aktualizację da się anulować."
+image_mismatch = "Migawki nie pasują do listy obrazów. Na razie nie można anulować aktualizacji."
+image_invalid = "Nie udało się zweryfikować tabeli obrazów migawek. Na razie nie można anulować aktualizacji."
+boot_conflict = "Dane sterowania rozruchem nie zgadzają się z zapisami aktualizacji. Instalacja nie jest teraz możliwa."
+reclaimed_later = "Anulowano aktualizację. Miejsce zajęte przez pliki tymczasowe nie zostało jeszcze zwolnione."
+orphan = "Nie trwa żadna aktualizacja, ale pozostały obrazy tymczasowe."
+no_merge = "Nie wykryto scalania"
+local_record = "To lokalny zapis aktualizacji, a nie aktualizacja online."
+
 [update.standing]
-records_unread = "Nie udało się odczytać zapisów aktualizacji w /metadata"
-not_written = "Aktualizacja nie jest w pełni zapisana"
-goes_on_in_system = "Instalacja potrwa dalej po uruchomieniu systemu"
+needs_reboot = "Wymagany ponowny rozruch"
+records_unread = "Sprawdź stan ponownie, zanim powtórzysz instalację"
+not_written = "Aktualizacja systemu nie została zakończona"
+goes_on_in_system = "Na urządzeniu pozostał zapis niedokończonej aktualizacji"
 installed = "Aktualizacja zainstalowana"
 starts_and_merges = "Po restarcie nowy system uruchomi się ze slotu {slot}, a potem nastąpi scalenie"
 reboot_from_system = "Zrestartuj z „Aktualizacja systemu” w systemie, aby uruchomić slot {slot}"
@@ -167,7 +198,7 @@ cleared_next_start = "Pliki po aktualizacji zostaną usunięte przy następnym u
 
 [update.value]
 none = "Brak"
-not_written = "Nie w pełni zapisana"
+not_written = "Niezakończona"
 installed = "Zainstalowana"
 waiting = "Czeka na scalenie"
 merging = "Scalanie"
@@ -217,7 +248,7 @@ settings = "Nie udało się wyczyścić kont, ustawień i danych systemowych."
 storage = "Nie udało się wyczyścić pamięci wewnętrznej."
 
 [wipe.stopped]
-update_unfinished = "Aktualizacja systemu w bieżącym slocie nie została dokończona, więc na razie niczego nie można wyczyścić. Scal ją w „Zaawansowane > Aktualizacja systemu” i spróbuj ponownie."
+update_unfinished = "Aktualizacja systemu w bieżącym slocie nie została zakończona, więc na razie niczego nie można wyczyścić. Przed kolejną próbą sprawdź stan w sekcji „Zaawansowane > Aktualizacja systemu”."
 update_merging = "Trwa scalanie aktualizacji systemu, więc na razie niczego nie można wyczyścić. Stan widać w „Zaawansowane > Aktualizacja systemu”; spróbuj ponownie po scaleniu."
 update_failed = "Scalanie aktualizacji systemu nie powiodło się, więc na razie niczego nie można wyczyścić. Uruchom system, aby się z tym uporał, i spróbuj ponownie."
 not_rebuilt = "System tego telefonu nie tworzy na nowo opróżnionej partycji data przy uruchomieniu, więc nie można jej wyczyścić."
@@ -371,7 +402,7 @@ older = "Data kompilacji tej paczki: {package}, wcześniejsza niż bieżącego s
 older_patch = "Poprawka zabezpieczeń tej paczki: {package}, starsza niż w bieżącym systemie: {installed}."
 no_partition = "Ten telefon nie ma partycji, na którą można sflashować ten obraz."
 battery = "Poziom baterii: {level}%. Naładuj ją powyżej {least}% i spróbuj ponownie."
-pending = "{standing}. Zrestartuj do systemu, aby dokończyć ostatnią aktualizację, i spróbuj ponownie."
+pending = "{standing}. Przed kolejną próbą sprawdź stan w sekcji „Zaawansowane > Aktualizacja systemu”."
 old_host = "Wersja adb na komputerze jest zbyt stara. Zaktualizuj Android SDK Platform-Tools i spróbuj ponownie."
 unsigned = "Ten plik zip nie jest podpisany. Wyłącz opcję „Weryfikuj podpisy plików zip” i spróbuj ponownie."
 unverified = "Podpis tego pliku zip nie przeszedł weryfikacji. Wyłącz opcję „Weryfikuj podpisy plików zip” i spróbuj ponownie."
@@ -740,6 +771,8 @@ many = "Spróbuj ponownie za {n} sekund"
 other = "Spróbuj ponownie za {n} sekundy"
 
 [install]
+downloads = "Pobrane ROM-y"
+reboot_once = "Uruchom ponownie po udanej instalacji"
 current_system = "Bieżący system"
 security_patch = "Poprawka zabezpieczeń"
 slot_detail = "{slot}, a aktualizacja systemu instaluje się w slocie {other}"

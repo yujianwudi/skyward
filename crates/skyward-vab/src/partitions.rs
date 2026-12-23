@@ -1,5 +1,5 @@
 use crate::snapshots::{self, Merge, SnapshotStatus, Snapshots};
-use crate::{snapshot_state, MergeStatus, Slot, SnapshotState, METADATA};
+use crate::{MergeStatus, Slot, SnapshotState, METADATA};
 use anyhow::{ensure, Context, Result};
 use skyward_block::{devnum, dm, mount, BY_NAME};
 use skyward_lp::{Extent, Metadata, Partition, ATTR_DISABLED};
@@ -100,7 +100,10 @@ fn base(p: &Partition, slot: Slot) -> &str {
 /// Partitions are mapped only while no update snapshot is outstanding,
 /// since a snapshotted partition reads correctly only through its snapshot.
 fn ensure_no_snapshot() -> Result<()> {
-    let state = snapshot_state()?;
+    #[cfg(target_os = "android")]
+    let state = crate::boot::install_phase()?;
+    #[cfg(not(target_os = "android"))]
+    let state = crate::snapshot_state()?;
     ensure!(state == SnapshotState::None, "an update snapshot is outstanding ({state:?})");
     Ok(())
 }

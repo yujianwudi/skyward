@@ -87,33 +87,33 @@ orange = "Cam · Đã mở khóa nên hệ thống không được xác minh"
 red = "Đỏ · Xác minh thất bại"
 
 [snapshot]
-none = "Không có bản cập nhật nào chờ hợp nhất"
-written = "Đã ghi bản cập nhật, đang chờ hợp nhất"
+none = "Không có bản cập nhật hệ thống nào đang chờ xử lý"
+written = "Cập nhật hệ thống chưa hoàn tất"
 merging = "Đang hợp nhất bản cập nhật"
 failed = "Hợp nhất bản cập nhật thất bại"
-unreadable = "Không đọc được trạng thái bản cập nhật"
+unreadable = "Không thể xác nhận trạng thái cập nhật"
 
 [snapshot.flash]
-until_merged = "Phân vùng trong super chỉ được flash sau khi bản cập nhật hợp nhất xong"
+until_merged = "Chưa thể flash các phân vùng trong super khi quá trình cập nhật hệ thống chưa kết thúc"
 until_dealt_with = "Phân vùng trong super chỉ được flash sau khi hệ thống xử lý xong bản cập nhật"
 until_read = "Phân vùng trong super chỉ được flash khi đọc được trạng thái bản cập nhật"
 
 [snapshot.slot]
-until_merged = "Khe khởi động chỉ được chuyển sau khi bản cập nhật hợp nhất xong."
+until_merged = "Chưa thể chuyển khe khởi động khi quá trình cập nhật hệ thống chưa kết thúc."
 until_dealt_with = "Khe khởi động chỉ được chuyển sau khi hệ thống xử lý xong bản cập nhật."
 until_read = "Khe khởi động chỉ được chuyển khi đọc được trạng thái bản cập nhật."
 
 [snapshot.second_system]
-until_merged = "Hệ thống thứ hai chỉ khởi động được sau khi bản cập nhật hệ thống hợp nhất xong. Hãy khởi động hệ thống chính trước và để bản cập nhật hợp nhất."
+until_merged = "Chưa thể khởi động hệ thống thứ hai khi quá trình cập nhật chưa kết thúc. Hãy kiểm tra trạng thái cập nhật trong hệ thống chính trước."
 until_dealt_with = "Hệ thống thứ hai chỉ khởi động được sau khi hệ thống chính xử lý xong bản cập nhật."
 until_read = "Hệ thống thứ hai chỉ khởi động được khi đọc được trạng thái bản cập nhật."
 
 [snapshot.script]
-unmerged = "Một bản cập nhật hệ thống chưa hợp nhất xong. Gói zip flash ghi lại các phân vùng trong super sẽ khiến bản cập nhật đó không bao giờ hoàn tất được."
+unmerged = "Quá trình cập nhật hệ thống chưa hoàn tất. Việc flash tệp zip ghi đè các phân vùng trong super có thể khiến quá trình cập nhật không thể hoàn tất."
 failed = "Một bản cập nhật hệ thống hợp nhất thất bại và cần được hệ thống xử lý. Gói zip flash ghi lại các phân vùng trong super sẽ khiến bản cập nhật đó không bao giờ hoàn tất được."
 
 [snapshot.backup]
-until_merged = "Phân vùng hệ thống chỉ được sao lưu sau khi bản cập nhật hợp nhất xong"
+until_merged = "Chưa thể sao lưu các phân vùng hệ thống khi quá trình cập nhật chưa kết thúc"
 until_dealt_with = "Phân vùng hệ thống chỉ được sao lưu sau khi hệ thống xử lý xong bản cập nhật"
 until_read = "Phân vùng hệ thống chỉ được sao lưu khi đọc được trạng thái bản cập nhật"
 
@@ -140,8 +140,8 @@ unfinished = "Không hoàn tất được lần chuyển hệ thống bị gián
 
 [backup.refused]
 room = "Không đủ bộ nhớ. Bản sao lưu cần {needed}, hiện còn trống {free}."
-backup_until_merged = "Phân vùng hệ thống chỉ được sao lưu sau khi bản cập nhật hợp nhất xong. Bạn có thể xem trong Nâng cao > Cập nhật hệ thống."
-restore_until_merged = "Phân vùng khởi động và phân vùng hệ thống chỉ được khôi phục sau khi bản cập nhật hợp nhất xong. Bạn có thể xem trong Nâng cao > Cập nhật hệ thống."
+backup_until_merged = "Chưa thể sao lưu các phân vùng hệ thống khi quá trình cập nhật chưa kết thúc. Hãy kiểm tra trạng thái trong Nâng cao > Cập nhật hệ thống."
+restore_until_merged = "Chưa thể khôi phục các phân vùng khởi động và hệ thống khi quá trình cập nhật chưa kết thúc. Hãy kiểm tra trạng thái trong Nâng cao > Cập nhật hệ thống."
 backup_until_dealt_with = "Hợp nhất bản cập nhật thất bại. Phân vùng hệ thống chỉ được sao lưu sau khi hệ thống xử lý xong."
 restore_until_dealt_with = "Hợp nhất bản cập nhật thất bại. Phân vùng khởi động và phân vùng hệ thống chỉ được khôi phục sau khi hệ thống xử lý xong."
 backup_until_read = "Phân vùng hệ thống không được sao lưu khi chưa đọc được trạng thái bản cập nhật."
@@ -150,10 +150,41 @@ other_phone = "Bản sao lưu này của một thiết bị khác ({device}) nê
 resized = "{name} không còn kích thước như lúc sao lưu, có thể hệ thống đã được cập nhật. Không thể khôi phục các phân vùng hệ thống của bản sao lưu vào hệ thống hiện tại."
 older_android = "Phân vùng data của bản sao lưu này thuộc Android {was}, còn điện thoại này chạy Android {now}. Android cũ hơn không đọc được nên không thể khôi phục."
 
+[update.abandon]
+deferred = "Ảnh tạm đã tắt. Dung lượng sẽ được thu hồi sau. Có thể tiếp tục kiểm tra."
+review = "Xem bản cập nhật trước"
+recheck_package = "Kiểm tra lại gói ban đầu"
+last_failure = "Lần cài đặt trước thất bại"
+cow_failure = "Không thể mở thiết bị ảnh chụp"
+cancel_failed = "Chưa hủy xong"
+title = "Hủy lần cập nhật này"
+note = "Lần cập nhật hệ thống này sẽ bị hủy. Gói đã tải xuống vẫn được giữ lại và sẽ không tự động cài đặt."
+refresh = "Kiểm tra lại trạng thái"
+unavailable = "Môi trường khôi phục này không hỗ trợ hủy cập nhật hệ thống."
+in_use = "Hệ thống hiện tại cần dùng ảnh chụp nhanh của bản cập nhật nên không thể hủy cập nhật."
+unsafe_slot = "Không thể xác nhận hệ thống ban đầu có thể khởi động an toàn hay không, nên chưa thể hủy cập nhật."
+unknown = "Trạng thái cập nhật chưa rõ. Hãy kiểm tra lại trước khi hủy."
+needs_system = "Vẫn còn ảnh đĩa tạm thời nên chưa thể cài đặt. Không cần khởi động lại nhiều lần."
+failed = "Chưa thể xác nhận đã hủy cập nhật. Hãy kiểm tra lại trạng thái."
+cleared = "Đã hủy cập nhật. Gói đã tải xuống vẫn được giữ lại."
+busy = "Đang hủy cập nhật"
+checked = "Đã kiểm tra lại trạng thái"
+unchanged = "Đã kiểm tra lại. Trạng thái không thay đổi."
+check_failed = "Chưa kiểm tra xong. Hãy xem lý do."
+image_missing = "Thiếu bảng ảnh đĩa của các bản chụp nhanh cần cho quá trình cập nhật. Chưa thể xác nhận có thể hủy cập nhật hay không."
+image_mismatch = "Các bản chụp nhanh không khớp với danh sách ảnh đĩa. Hiện chưa thể hủy cập nhật."
+image_invalid = "Không thể xác minh bảng ảnh đĩa của các bản chụp nhanh. Hiện chưa thể hủy cập nhật."
+boot_conflict = "Thông tin điều khiển khởi động không khớp với bản ghi cập nhật. Hiện chưa thể cài đặt."
+reclaimed_later = "Đã hủy cập nhật. Dung lượng lưu trữ tạm thời chưa được giải phóng."
+orphan = "Không có bản cập nhật nào đang chạy nhưng vẫn còn ảnh đĩa tạm thời."
+no_merge = "Không phát hiện quá trình hợp nhất"
+local_record = "Đây là bản ghi cập nhật trên thiết bị, không phải bản cập nhật trực tuyến."
+
 [update.standing]
-records_unread = "Không đọc được bản ghi cập nhật trong /metadata"
-not_written = "Bản cập nhật chưa được ghi xong"
-goes_on_in_system = "Việc cài sẽ tiếp tục khi hệ thống khởi động"
+needs_reboot = "Cần khởi động lại để hoàn tất"
+records_unread = "Hãy kiểm tra lại trạng thái trước khi thử cài đặt lại"
+not_written = "Cập nhật hệ thống chưa hoàn tất"
+goes_on_in_system = "Thiết bị vẫn lưu bản ghi của một lần cập nhật chưa hoàn tất"
 installed = "Đã cài bản cập nhật"
 starts_and_merges = "Sau khi khởi động lại, hệ thống mới chạy từ khe {slot} và hợp nhất sau khi khởi động xong"
 reboot_from_system = "Hãy khởi động lại từ mục Cập nhật hệ thống của hệ thống để chạy hệ thống mới ở khe {slot}"
@@ -167,7 +198,7 @@ cleared_next_start = "Các tệp bản cập nhật để lại sẽ được d�
 
 [update.value]
 none = "Không có"
-not_written = "Chưa ghi xong"
+not_written = "Chưa hoàn tất"
 installed = "Đã cài"
 waiting = "Chờ hợp nhất"
 merging = "Đang hợp nhất"
@@ -217,7 +248,7 @@ settings = "Không xóa được tài khoản, cài đặt và dữ liệu hệ 
 storage = "Không xóa được bộ nhớ trong."
 
 [wipe.stopped]
-update_unfinished = "Bản cập nhật hệ thống của khe hiện tại chưa hoàn tất nên chưa thể xóa gì. Hãy hợp nhất trong Nâng cao > Cập nhật hệ thống rồi thử lại."
+update_unfinished = "Quá trình cập nhật hệ thống ở khe hiện tại chưa hoàn tất nên chưa thể xóa gì. Hãy kiểm tra trạng thái trong Nâng cao > Cập nhật hệ thống trước khi thử lại."
 update_merging = "Một bản cập nhật hệ thống đang hợp nhất nên chưa thể xóa gì. Bạn có thể xem trong Nâng cao > Cập nhật hệ thống; hãy thử lại sau khi hợp nhất xong."
 update_failed = "Một bản cập nhật hệ thống hợp nhất thất bại nên chưa thể xóa gì. Hãy khởi động hệ thống để xử lý rồi thử lại."
 not_rebuilt = "Hệ thống của điện thoại này không tạo lại phân vùng data trống khi khởi động nên không thể xóa."
@@ -365,7 +396,7 @@ older = "Gói này được dựng vào {package}, cũ hơn hệ thống hiện 
 older_patch = "Bản vá bảo mật của gói này là {package}, cũ hơn bản {installed} của hệ thống hiện tại."
 no_partition = "Điện thoại này không có phân vùng nào để flash ảnh này."
 battery = "Pin còn {level}%. Hãy sạc trên {least}% rồi thử lại."
-pending = "{standing}. Hãy khởi động lại vào hệ thống để hoàn tất lần cập nhật trước rồi thử lại."
+pending = "{standing}. Hãy kiểm tra trạng thái trong Nâng cao > Cập nhật hệ thống trước khi thử lại."
 old_host = "adb trên máy tính quá cũ. Hãy cập nhật Android SDK Platform-Tools rồi thử lại."
 unsigned = "Gói zip này chưa được ký. Hãy tắt “Xác minh chữ ký zip” rồi thử lại."
 unverified = "Xác minh chữ ký của gói zip này thất bại. Hãy tắt “Xác minh chữ ký zip” rồi thử lại."
@@ -728,6 +759,8 @@ one = "Hãy thử lại sau {n} giây"
 other = "Hãy thử lại sau {n} giây"
 
 [install]
+downloads = "ROM đã tải"
+reboot_once = "Khởi động lại sau khi cài thành công"
 current_system = "Hệ thống hiện tại"
 security_patch = "Bản vá bảo mật"
 slot_detail = "{slot}, bản cập nhật hệ thống sẽ cài vào khe {other}"

@@ -87,33 +87,33 @@ orange = "Laranja · Desbloqueado, então o sistema não é verificado"
 red = "Vermelho · Falha na verificação"
 
 [snapshot]
-none = "Nenhuma atualização aguardando mesclagem"
-written = "Atualização gravada, aguardando mesclagem"
+none = "Nenhuma atualização do sistema pendente"
+written = "Atualização do sistema incompleta"
 merging = "Mesclando a atualização"
 failed = "Falha ao mesclar a atualização"
-unreadable = "Falha ao ler o status da atualização"
+unreadable = "Não foi possível confirmar o status da atualização"
 
 [snapshot.flash]
-until_merged = "As partições em super não são flashadas até a atualização ser mesclada"
+until_merged = "Não é possível fazer o flash das partições em super enquanto houver uma atualização pendente"
 until_dealt_with = "As partições em super não são flashadas até o sistema resolver a atualização"
 until_read = "As partições em super não são flashadas até que o status da atualização possa ser lido"
 
 [snapshot.slot]
-until_merged = "O slot de inicialização não é trocado até a atualização ser mesclada."
+until_merged = "Não é possível trocar o slot de inicialização enquanto houver uma atualização pendente."
 until_dealt_with = "O slot de inicialização não é trocado até o sistema resolver a atualização."
 until_read = "O slot de inicialização não é trocado até que o status da atualização possa ser lido."
 
 [snapshot.second_system]
-until_merged = "O segundo sistema não inicia até a atualização do sistema ser mesclada. Inicie primeiro o sistema principal e deixe a atualização ser mesclada."
+until_merged = "O segundo sistema não pode ser iniciado enquanto houver uma atualização pendente. Verifique primeiro o status da atualização no sistema principal."
 until_dealt_with = "O segundo sistema não inicia até o sistema principal resolver a atualização."
 until_read = "O segundo sistema não inicia até que o status da atualização possa ser lido."
 
 [snapshot.script]
-unmerged = "Uma atualização do sistema ainda não terminou de ser mesclada. Um zip flashável que regrava partições em super impede que ela termine."
+unmerged = "Uma atualização do sistema não foi concluída. Fazer o flash de um zip que regrave as partições em super pode impedir a conclusão da atualização."
 failed = "A mesclagem de uma atualização do sistema falhou, e o sistema precisa resolver isso. Um zip flashável que regrava partições em super impede que ela termine."
 
 [snapshot.backup]
-until_merged = "Não é feito backup das partições do sistema até a atualização ser mesclada"
+until_merged = "Não é possível fazer backup das partições do sistema enquanto houver uma atualização pendente"
 until_dealt_with = "Não é feito backup das partições do sistema até o sistema resolver a atualização"
 until_read = "Não é feito backup das partições do sistema até que o status da atualização possa ser lido"
 
@@ -140,8 +140,8 @@ unfinished = "Falha ao concluir a troca de sistema interrompida da última vez: 
 
 [backup.refused]
 room = "Armazenamento insuficiente. O backup precisa de {needed}, e o espaço livre é de {free}."
-backup_until_merged = "Não é feito backup das partições do sistema até a atualização ser mesclada. Você pode acompanhar em “Avançado > Atualização do sistema”."
-restore_until_merged = "As partições de boot e do sistema não são restauradas até a atualização ser mesclada. Você pode acompanhar em “Avançado > Atualização do sistema”."
+backup_until_merged = "Não é possível fazer backup das partições do sistema enquanto houver uma atualização pendente. Consulte o status em “Avançado > Atualização do sistema”."
+restore_until_merged = "Não é possível restaurar as partições de boot e do sistema enquanto houver uma atualização pendente. Consulte o status em “Avançado > Atualização do sistema”."
 backup_until_dealt_with = "A mesclagem da atualização falhou. Não é feito backup das partições do sistema até o sistema resolver isso."
 restore_until_dealt_with = "A mesclagem da atualização falhou. As partições de boot e do sistema não são restauradas até o sistema resolver isso."
 backup_until_read = "Não é feito backup das partições do sistema enquanto o status da atualização não puder ser lido."
@@ -150,10 +150,41 @@ other_phone = "Este backup é de outro dispositivo ({device}) e não pode ser re
 resized = "{name} não tem mais o tamanho que tinha no backup, então o sistema pode ter sido atualizado. As partições do sistema do backup não podem ser restauradas no sistema atual."
 older_android = "A partição data deste backup é do Android {was}, e este telefone usa o Android {now}. Um Android mais antigo não consegue lê-la, então ela não pode ser restaurada."
 
+[update.abandon]
+deferred = "Imagens temporárias desativadas. O espaço será recuperado mais tarde. A verificação pode continuar."
+review = "Revisar atualização anterior"
+recheck_package = "Verificar o pacote original de novo"
+last_failure = "Falha na última instalação"
+cow_failure = "Não foi possível abrir o dispositivo de snapshot"
+cancel_failed = "Cancelamento incompleto"
+title = "Cancelar esta atualização"
+note = "A atualização do sistema será cancelada. O pacote baixado será mantido e não será instalado automaticamente."
+refresh = "Verificar status novamente"
+unavailable = "Este ambiente de recuperação não permite cancelar atualizações do sistema."
+in_use = "O sistema atual depende dos snapshots da atualização. Não é possível cancelá-la."
+unsafe_slot = "Não foi possível confirmar se o sistema original pode iniciar com segurança. Não é possível cancelar a atualização."
+unknown = "O status da atualização é incerto. Verifique-o novamente antes de cancelar."
+needs_system = "Ainda há imagens temporárias. Por enquanto, não é possível instalar. Não é preciso reiniciar várias vezes."
+failed = "Não foi possível confirmar o cancelamento. Verifique o status novamente."
+cleared = "Atualização cancelada. O pacote baixado foi mantido."
+busy = "Cancelando a atualização"
+checked = "Status verificado novamente"
+unchanged = "Status verificado novamente. Nenhuma alteração."
+check_failed = "Verificação incompleta. Consulte o motivo."
+image_missing = "Falta a tabela de imagens dos snapshots necessária para a atualização. Não foi possível confirmar se a atualização pode ser cancelada."
+image_mismatch = "Os snapshots não correspondem à lista de imagens. Ainda não é possível cancelar a atualização."
+image_invalid = "Não foi possível verificar a tabela de imagens dos snapshots. Ainda não é possível cancelar a atualização."
+boot_conflict = "Os dados de controle de inicialização não correspondem aos registros da atualização. Ainda não é possível instalar."
+reclaimed_later = "Atualização cancelada. O espaço temporário ainda não foi liberado."
+orphan = "Não há atualização em andamento, mas ainda há imagens temporárias."
+no_merge = "Nenhuma mesclagem detectada"
+local_record = "Este é um registro de atualização do aparelho, não uma atualização online."
+
 [update.standing]
-records_unread = "Falha ao ler os registros da atualização em /metadata"
-not_written = "A atualização não foi gravada por completo"
-goes_on_in_system = "A instalação continua quando o sistema iniciar"
+needs_reboot = "Reinicie para concluir a atualização"
+records_unread = "Verifique o status novamente antes de repetir a instalação"
+not_written = "Atualização do sistema incompleta"
+goes_on_in_system = "O aparelho mantém o registro de uma atualização incompleta"
 installed = "Atualização instalada"
 starts_and_merges = "Após reiniciar, o novo sistema inicia pelo slot {slot}, e a mesclagem ocorre em seguida"
 reboot_from_system = "Reinicie pela “Atualização do sistema” do sistema para iniciar o novo sistema do slot {slot}"
@@ -167,7 +198,7 @@ cleared_next_start = "Os arquivos deixados pela atualização são removidos na 
 
 [update.value]
 none = "Nenhuma"
-not_written = "Gravação incompleta"
+not_written = "Incompleta"
 installed = "Instalada"
 waiting = "Aguardando mesclagem"
 merging = "Mesclando"
@@ -217,7 +248,7 @@ settings = "Não foi possível limpar contas, configurações e dados do sistema
 storage = "Não foi possível limpar o armazenamento interno."
 
 [wipe.stopped]
-update_unfinished = "A atualização do sistema do slot atual não terminou, então nada pode ser limpo ainda. Faça a mesclagem em “Avançado > Atualização do sistema” e tente novamente."
+update_unfinished = "A atualização do sistema do slot atual não terminou. Ainda não é possível limpar os dados. Consulte o status em “Avançado > Atualização do sistema” antes de tentar de novo."
 update_merging = "Uma atualização do sistema está sendo mesclada, então nada pode ser limpo ainda. Você pode acompanhar em “Avançado > Atualização do sistema”; tente novamente quando a mesclagem terminar."
 update_failed = "A mesclagem de uma atualização do sistema falhou, então nada pode ser limpo ainda. Inicie o sistema para resolver isso e tente novamente."
 not_rebuilt = "O sistema deste telefone não recria uma partição data vazia ao iniciar, então ela não pode ser limpa."
@@ -368,7 +399,7 @@ older = "Este pacote foi compilado em {package}, antes do sistema atual, compila
 older_patch = "O patch de segurança deste pacote é de {package}, mais antigo que o do sistema atual, de {installed}."
 no_partition = "Este telefone não tem nenhuma partição em que esta imagem possa ser flashada."
 battery = "A bateria está em {level}%. Carregue acima de {least}% e tente novamente."
-pending = "{standing}. Reinicie no sistema para concluir a última atualização e tente novamente."
+pending = "{standing}. Consulte o status em “Avançado > Atualização do sistema” antes de tentar de novo."
 old_host = "O adb do computador é antigo demais. Atualize o Android SDK Platform-Tools e tente novamente."
 unsigned = "Este zip não está assinado. Desative “Verificar assinaturas de zips” e tente novamente."
 unverified = "A assinatura deste zip não passou na verificação. Desative “Verificar assinaturas de zips” e tente novamente."
@@ -734,6 +765,8 @@ many = "Tente novamente em {n} segundos"
 other = "Tente novamente em {n} segundos"
 
 [install]
+downloads = "ROMs baixadas"
+reboot_once = "Reiniciar após instalação bem-sucedida"
 current_system = "Sistema atual"
 security_patch = "Patch de segurança"
 slot_detail = "{slot}, e uma atualização do sistema é instalada no slot {other}"

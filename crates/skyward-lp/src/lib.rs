@@ -430,9 +430,106 @@ pub fn read(super_dev: &Path, slot: u32) -> Result<Metadata> {
 /// the metadata, its names taken as they are.
 pub fn read_image(path: &Path) -> Result<Metadata> {
     let data = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    let geometry = data.get(..GEOMETRY_SIZE as usize).with_context(|| format!("{} ends inside its geometry", path.display()))?;
-    let geometry = Geometry::parse(geometry).with_context(|| format!("read the geometry of {}", path.display()))?;
-    parse_metadata(&geometry, &data[GEOMETRY_SIZE as usize..], None).with_context(|| format!("read the metadata of {}", path.display()))
+    parse_image(&data).map(|(md, _)| md).with_context(|| format!("read the metadata of {}", path.display()))
+}
+
+/// Inspect a standalone libfiemap inventory from the same immutable bytes
+/// used for identity checks. Never reinterpret a super partition as a file.
+pub fn ota_inventory(data: &[u8]) -> Result<Metadata> {
+    let (md, header) = parse_image(data)?;
+    check_table_ranges(&header)?;
+    Ok(md)
+}
+
+fn parse_image(data: &[u8]) -> Result<(Metadata, RawHeader)> {
+    let (block, copy) = data.split_at_checked(GEOMETRY_SIZE as usize).context("short image geometry")?;
+    let geometry = Geometry::parse(block).context("read the image geometry")?;
+    parse_metadata_with_header(&geometry, copy, None)
+}
+
+/// The table is readable but its images do not exactly match the snapshots
+/// that have file-backed COW storage. Do not include private names in reports.
+#[derive(Debug)]
+pub struct OtaInventoryMismatch;
+
+impl std::fmt::Display for OtaInventoryMismatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OTA image inventory does not match the snapshots")
+    }
+}
+
+impl std::error::Error for OtaInventoryMismatch {}
+
+/// Check the original libfiemap metadata without disabling any images.
+/// The caller supplies the complete set of file-backed names, including
+/// '-cow-img'. A different set is reported as [`OtaInventoryMismatch`].
+pub fn validate_ota_images(data: &[u8], expected: &[String]) -> Result<()> {
+    checked_ota_images(data, expected).map(|_| ())
+}
+
+fn checked_ota_images(data: &[u8], expected: &[String]) -> Result<(Metadata, RawHeader)> {
+    let (md, header) = parse_image(data)?;
+    check_table_ranges(&header)?;
+    let mut allowed: std::collections::HashSet<_> = expected.iter().map(String::as_str).collect();
+    ensure!(allowed.len() == expected.len() && md.partitions.len() == expected.len(), OtaInventoryMismatch);
+    for image in &md.partitions {
+        ensure!(allowed.remove(image.name.as_str()), OtaInventoryMismatch);
+    }
+    Ok((md, header))
+}
+
+fn check_table_ranges(header: &RawHeader) -> Result<()> {
+    // The parser checked each descriptor and stride separately. Disallow
+    // aliases between any two nonempty tables, even on a read-only check.
+    let mut ranges = [&header.partitions, &header.extents, &header.groups, &header.block_devices].map(|table| {
+        let start = table.offset.get() as usize;
+        (start, start + table.num_entries.get() as usize * table.entry_size.get() as usize)
+    });
+    ranges.sort_unstable();
+    let mut previous_end = 0;
+    for (start, end) in ranges {
+        if start != end {
+            ensure!(start >= previous_end, "overlapping OTA image tables");
+            previous_end = end;
+        }
+    }
+    Ok(())
+}
+
+/// Disable libfiemap's OTA images in a *standalone* metadata file, never
+/// in super. Preserve the original layout, extensions and padding rather
+/// than round tripping through the more limited in-memory representation.
+pub fn disable_ota_images(data: &[u8], expected: &[String]) -> Result<Vec<u8>> {
+    let (mut wanted, mut header) = checked_ota_images(data, expected)?;
+    if wanted.partitions.is_empty() {
+        return Ok(data.to_vec());
+    }
+    // Like liblp's MetadataBuilder::Export, require 10.1 for DISABLED.
+    // A validated 10.0 file uses the same 128-byte header and table layout.
+    // Never interpret V1 attributes in the original file as valid on 10.0.
+    wanted.minor_version = wanted.minor_version.max(VERSION_FOR_UPDATED_ATTR);
+    header.minor_version = U16::new(wanted.minor_version);
+    for image in &mut wanted.partitions {
+        image.attributes |= ATTR_DISABLED;
+    }
+
+    let mut result = data.to_vec();
+    let copy = &mut result[GEOMETRY_SIZE as usize..];
+    let (bytes, tail) = copy.split_at_mut(header.header_size.get() as usize);
+    let tables = &mut tail[..header.tables_size.get() as usize];
+    let start = header.partitions.offset.get() as usize;
+    let end = start + wanted.partitions.len() * size_of::<RawPartition>();
+    for entry in tables[start..end].as_chunks_mut::<{ size_of::<RawPartition>() }>().0 {
+        let mut raw = RawPartition::read_from_bytes(entry).map_err(|_| anyhow!("short image entry"))?;
+        raw.attributes = U32::new(raw.attributes.get() | ATTR_DISABLED);
+        entry.copy_from_slice(raw.as_bytes());
+    }
+    header.tables_checksum = sha256(tables);
+    header.header_checksum = [0; 32];
+    header.header_checksum = sha256(&header.as_bytes()[..bytes.len()]);
+    bytes.copy_from_slice(&header.as_bytes()[..bytes.len()]);
+    ensure!(parse_image(&result)?.0 == wanted, "disabled OTA image metadata did not read back");
+    Ok(result)
 }
 
 /// Read the metadata for `slot` out of an image of a whole super, which
@@ -689,7 +786,11 @@ fn suffixed(name: String, flagged: bool, slot: Option<u32>) -> Result<String> {
 }
 
 fn parse_metadata(geometry: &Geometry, buf: &[u8], slot: Option<u32>) -> Result<Metadata> {
-    ensure!(buf.len() >= size_of::<RawHeader>(), "short metadata copy");
+    parse_metadata_with_header(geometry, buf, slot).map(|(md, _)| md)
+}
+
+fn parse_metadata_with_header(geometry: &Geometry, buf: &[u8], slot: Option<u32>) -> Result<(Metadata, RawHeader)> {
+    ensure!(buf.len() >= HEADER_V1_0_SIZE, "short metadata copy");
     let mut header = RawHeader::new_zeroed();
     header.as_mut_bytes()[..HEADER_V1_0_SIZE].copy_from_slice(&buf[..HEADER_V1_0_SIZE]);
     ensure!(header.magic.get() == HEADER_MAGIC, "bad magic {:#x}", header.magic.get());
@@ -698,6 +799,7 @@ fn parse_metadata(geometry: &Geometry, buf: &[u8], slot: Option<u32>) -> Result<
     let expected = if minor < VERSION_FOR_EXPANDED_HEADER { HEADER_V1_0_SIZE } else { size_of::<RawHeader>() };
     let header_size = header.header_size.get() as usize;
     ensure!(header_size == expected, "header size {header_size} for version {major}.{minor}");
+    ensure!(buf.len() >= header_size, "short metadata header");
     header.as_mut_bytes()[HEADER_V1_0_SIZE..header_size].copy_from_slice(&buf[HEADER_V1_0_SIZE..header_size]);
     let mut unsummed = header.clone();
     unsummed.header_checksum = [0; 32];
@@ -807,7 +909,7 @@ fn parse_metadata(geometry: &Geometry, buf: &[u8], slot: Option<u32>) -> Result<
         })
         .collect::<Result<Vec<_>>>()?;
 
-    Ok(Metadata {
+    let md = Metadata {
         geometry: *geometry,
         major_version: major,
         minor_version: minor,
@@ -816,5 +918,175 @@ fn parse_metadata(geometry: &Geometry, buf: &[u8], slot: Option<u32>) -> Result<
         groups,
         block_devices,
         damaged: Vec::new(),
-    })
+    };
+    Ok((md, header))
+}
+
+#[cfg(test)]
+mod ota_images {
+    use super::*;
+
+    const SYSTEM: &str = "system_b-cow-img";
+    const VENDOR: &str = "vendor_b-cow-img";
+
+    fn plain_image(minor: u16, names: &[&str], extra: u32, extent_count: usize) -> Vec<u8> {
+        let mut geometry = RawGeometry::new_zeroed();
+        geometry.magic = U32::new(GEOMETRY_MAGIC);
+        geometry.struct_size = U32::new(size_of::<RawGeometry>() as u32);
+        geometry.metadata_max_size = U32::new(256 * 1024);
+        geometry.metadata_slot_count = U32::new(1);
+        geometry.logical_block_size = U32::new(4096);
+        geometry.checksum = sha256(geometry.as_bytes());
+        let mut data = vec![0x5a; GEOMETRY_SIZE as usize];
+        data[..size_of::<RawGeometry>()].copy_from_slice(geometry.as_bytes());
+
+        let attributes = ATTR_READONLY | ATTR_SLOT_SUFFIXED | extra;
+        let md = Metadata {
+            geometry: Geometry::parse(&data).unwrap(),
+            major_version: MAJOR_VERSION,
+            minor_version: minor,
+            header_flags: 0,
+            partitions: names.iter().map(|name| Partition {
+                name: (*name).into(), attributes, group: 0, extents: vec![Extent::Zero { sectors: 8 }; extent_count],
+            }).collect(),
+            groups: vec![Group { name: "default".into(), maximum_size: 0 }],
+            block_devices: vec![BlockDevice {
+                partition_name: "userdata".into(), first_logical_sector: 2048, alignment: 4096, alignment_offset: 0, size: 1 << 30,
+            }],
+            damaged: Vec::new(),
+        };
+        data.extend_from_slice(&serialize(&md).unwrap());
+        data
+    }
+
+    // The parser strips SLOT_SUFFIXED; a rebuild from its model would
+    // lose that bit, the extended block device entry and the padding.
+    fn image(minor: u16, names: &[&str], disabled: bool) -> Vec<u8> {
+        let mut data = plain_image(minor, names, if disabled { ATTR_DISABLED } else { 0 }, 1);
+        let copy = data.split_off(GEOMETRY_SIZE as usize);
+        let (mut header, _) = RawHeader::read_from_prefix(&copy).unwrap();
+        let size = header.header_size.get() as usize;
+        header.reserved[10] = 0x57;
+        let tables = [&[0x71; 8][..], &copy[size..], &[0x93; 8]].concat();
+        for table in [&mut header.partitions, &mut header.extents, &mut header.groups, &mut header.block_devices] {
+            table.offset = U32::new(table.offset.get() + 8);
+        }
+        header.block_devices.entry_size = U32::new(size_of::<RawBlockDevice>() as u32 + 8);
+        header.tables_size = U32::new(tables.len() as u32);
+        header.tables_checksum = sha256(&tables);
+        header.header_checksum = [0; 32];
+        header.header_checksum = sha256(&header.as_bytes()[..size]);
+        data.extend_from_slice(&header.as_bytes()[..size]);
+        data.extend_from_slice(&tables);
+        data.extend_from_slice(&[0xe5; 13]);
+        data
+    }
+
+    #[test]
+    fn disable_only_changes_the_required_bits_version_and_checksums() {
+        let expected = [VENDOR.into(), SYSTEM.into()];
+        for minor in [0, 1, 2] {
+            let data = image(minor, &[SYSTEM, VENDOR], false);
+            validate_ota_images(&data, &expected).unwrap();
+            let result = disable_ota_images(&data, &expected).unwrap();
+            assert_eq!(result, image(minor.max(1), &[SYSTEM, VENDOR], true));
+            assert_eq!(disable_ota_images(&result, &expected).unwrap(), result);
+        }
+    }
+
+    #[test]
+    fn compact_empty_tables_stay_byte_identical() {
+        for minor in [0, 1, 2] {
+            let data = plain_image(minor, &[], 0, 0);
+            if minor < 2 {
+                assert_eq!(data.len(), GEOMETRY_SIZE as usize + 240);
+            }
+            validate_ota_images(&data, &[]).unwrap();
+            assert_eq!(disable_ota_images(&data, &[]).unwrap(), data);
+        }
+    }
+
+    #[test]
+    fn version_is_read_from_the_header_not_inferred_from_the_image_size() {
+        // A synthetic libfiemap-sized table with 999 extents.
+        let names = [SYSTEM, VENDOR, "product_b-cow-img"];
+        let expected = names.map(String::from);
+        for minor in [0, 1] {
+            let data = plain_image(minor, &names, 0, 333);
+            assert_eq!(data.len(), 28_468);
+            let result = disable_ota_images(&data, &expected).unwrap();
+            assert_eq!(result, plain_image(1, &names, ATTR_DISABLED, 333));
+        }
+    }
+
+    #[test]
+    fn an_inventory_mismatch_is_typed_and_does_not_disclose_names() {
+        for (actual, expected) in [
+            (vec![SYSTEM], vec![SYSTEM, VENDOR]),
+            (vec![SYSTEM, VENDOR], vec![SYSTEM]),
+            (vec![SYSTEM, SYSTEM], vec![SYSTEM, VENDOR]),
+            (vec![SYSTEM, VENDOR], vec![SYSTEM, SYSTEM]),
+            (vec!["system_a-cow-img"], vec![SYSTEM]),
+        ] {
+            let data = image(2, &actual, true);
+            let expected: Vec<_> = expected.into_iter().map(String::from).collect();
+            let err = validate_ota_images(&data, &expected).unwrap_err();
+            assert!(err.downcast_ref::<OtaInventoryMismatch>().is_some());
+            assert!(!format!("{err:#}").contains("-cow-img"));
+            assert!(disable_ota_images(&data, &expected).unwrap_err().is::<OtaInventoryMismatch>());
+        }
+    }
+
+    #[test]
+    fn never_upgrade_an_invalid_original() {
+        let expected = [SYSTEM.into()];
+        for attr in [ATTR_DISABLED, ATTR_UPDATED] {
+            let data = plain_image(0, &[SYSTEM], attr, 1);
+            assert!(!validate_ota_images(&data, &expected).unwrap_err().is::<OtaInventoryMismatch>());
+            assert!(disable_ota_images(&data, &expected).is_err());
+        }
+    }
+
+    #[test]
+    fn overlapping_descriptors_and_wrong_strides_are_not_inventory_errors() {
+        let expected = [SYSTEM.into()];
+        for overlap in [true, false] {
+            let mut data = image(2, &[SYSTEM], false);
+            let copy = &mut data[GEOMETRY_SIZE as usize..];
+            let (mut header, _) = RawHeader::read_from_prefix(copy).unwrap();
+            if overlap {
+                header.groups.offset = header.extents.offset;
+            } else {
+                header.partitions.entry_size = U32::new(51);
+            }
+            header.header_checksum = [0; 32];
+            header.header_checksum = sha256(header.as_bytes());
+            copy[..size_of::<RawHeader>()].copy_from_slice(header.as_bytes());
+            if overlap {
+                assert!(parse_image(&data).is_ok(), "alias is undetectable by descriptor bounds alone");
+            }
+            assert!(!validate_ota_images(&data, &expected).unwrap_err().is::<OtaInventoryMismatch>());
+            assert!(disable_ota_images(&data, &expected).is_err());
+        }
+    }
+
+    #[test]
+    fn a_bad_geometry_header_or_table_is_not_repaired() {
+        let expected = [SYSTEM.into()];
+        for minor in [0, 2] {
+            let data = image(minor, &[SYSTEM], false);
+            let header = GEOMETRY_SIZE as usize;
+            let tables = header + if minor == 0 { HEADER_V1_0_SIZE } else { size_of::<RawHeader>() };
+            for at in [8, header + 12, tables + 8] {
+                let mut damaged = data.clone();
+                damaged[at] ^= 1;
+                assert!(validate_ota_images(&damaged, &expected).is_err());
+                assert!(disable_ota_images(&damaged, &expected).is_err());
+            }
+            for cut in [0, header - 1, tables - 1, data.len() - 14] {
+                assert!(validate_ota_images(&data[..cut], &expected).is_err());
+                assert!(disable_ota_images(&data[..cut], &expected).is_err());
+            }
+        }
+    }
 }

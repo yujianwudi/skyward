@@ -7,6 +7,30 @@ use std::path::Path;
 #[cfg(target_os = "android")]
 pub mod boot;
 mod partitions;
+
+/// A capability from a fresh OTA reading, or the outcome of an explicit request.
+/// Never infer this from SnapshotState::Snapshotted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Abandon {
+    Hidden,
+    Ready,
+    Unavailable,
+    InUse,
+    UnsafeSlot,
+    Unknown,
+    /// A verified cancellation. Android owns the deferred file removal.
+    Reclaiming,
+    /// Inactive files verified on a later read, not a cancellation receipt.
+    Deferred,
+    /// No active OTA, but image ownership/cleanup cannot be confirmed.
+    NeedsSystem,
+    ImageMissing,
+    ImageMismatch,
+    ImageInvalid,
+    BootConflict,
+    Failed,
+    Cleared,
+}
 pub mod snapshots;
 
 pub use partitions::{
@@ -15,6 +39,9 @@ pub use partitions::{
     unmount_partitions, Mounted, Mounts, Remade, SlotMaps, Whole,
 };
 pub use snapshots::Merge;
+pub use snapshots::abandon::{AbandonTicket, UpdateReview, review_update};
+#[cfg(target_os = "android")]
+pub use snapshots::abandon::abandon_update;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
@@ -80,9 +107,8 @@ pub fn current_slot() -> Result<Option<Slot>> {
     }
 }
 
-/// Virtual A/B update phase as libsnapshot records it. Anything but `None`
-/// means dynamic partitions have live snapshots, and writing them would
-/// corrupt the pending update.
+/// Conservative compatibility guard. A non-empty phase alone is neither
+/// proof of a successful installation nor authority to merge or cancel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SnapshotState {
     /// No update in flight.
@@ -355,6 +381,10 @@ pub enum Standing {
     /// Its snapshots are compressed, which the system merges and a recovery
     /// that does not run snapuserd does not.
     Compressed,
+    /// Merging through snapuserd, without trustworthy local progress.
+    UserspaceMerge,
+    /// Data is merged, but dependent mappings remain until the next boot.
+    NeedsReboot,
     /// Being merged, this share of the way, 0 to 1.
     Merging(f64),
     /// The merge stopped for this reason; it goes on when the snapshots are
@@ -371,20 +401,25 @@ pub fn standing(current: Slot) -> Result<Standing> {
         return Ok(Standing::Unknown);
     }
     let Some(snaps) = snapshots::Snapshots::lock(false)? else { return Ok(Standing::None) };
-    let update = snaps.update()?;
-    Ok(match state_of(&update)? {
+    standing_locked(current, &snaps, &snaps.update()?)
+}
+
+fn standing_locked(current: Slot, snaps: &snapshots::Snapshots, update: &UpdateStatus) -> Result<Standing> {
+    Ok(match state_of(update)? {
         UpdateState::None | UpdateState::Cancelled => Standing::None,
         UpdateState::Initiated => Standing::Writing,
+        UpdateState::Unverified if snaps.without_slot_switch() => Standing::Unknown,
         UpdateState::Unverified => match snaps.side(current)? {
-            snapshots::Side::Target if update.using_snapuserd => Standing::Compressed,
+            snapshots::Side::Target if update.using_snapuserd || update.userspace_snapshots => Standing::Compressed,
             snapshots::Side::Target => Standing::Waiting,
             snapshots::Side::Source => Standing::Installed(current.other()),
-            snapshots::Side::Unknown => Standing::Writing,
+            snapshots::Side::Unknown => Standing::Unknown,
         },
-        UpdateState::Merging if update.using_snapuserd => Standing::Compressed,
+        UpdateState::Merging if update.using_snapuserd || update.userspace_snapshots => Standing::UserspaceMerge,
         UpdateState::Merging => Standing::Merging(snaps.progress()?),
         UpdateState::MergeFailed => Standing::Failed(FailureCode::try_from(update.merge_failure_code).unwrap_or(FailureCode::Ok)),
-        UpdateState::MergeNeedsReboot | UpdateState::MergeCompleted => Standing::Merged,
+        UpdateState::MergeNeedsReboot => Standing::NeedsReboot,
+        UpdateState::MergeCompleted => Standing::Merged,
     })
 }
 

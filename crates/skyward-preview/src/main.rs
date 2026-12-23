@@ -210,6 +210,50 @@ fn main() -> Result<()> {
 
     let info = nezha(&cfg);
     let pending = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info.clone() };
+    if args.iter().any(|a| a == "--ota") {
+        // Standalone visual regression fixtures. Never access a real slot.
+        use skyward_vab::Abandon;
+        let idle = DeviceInfo { slot: Some(Slot::B), ..info.clone() };
+        let busy = DeviceInfo { slot: idle.slot, ..pending };
+        for (name, screen, phone, stage, option) in [
+            ("01-install", Screen::Install, &idle, Standing::None, Abandon::Hidden),
+            ("02-interrupted", Screen::Update, &busy, Standing::Writing, Abandon::Ready),
+            ("03-confirm", Screen::AbandonUpdate, &busy, Standing::Writing, Abandon::Ready),
+            ("04-retry", Screen::Update, &idle, Standing::None, Abandon::Reclaiming),
+            ("05-reboot", Screen::Installing, &idle, Standing::None, Abandon::Hidden),
+            ("06-advanced", Screen::Advanced, &idle, Standing::None, Abandon::Hidden),
+            ("07-compressed", Screen::Update, &busy, Standing::UserspaceMerge, Abandon::Hidden),
+        ] {
+            let mut app = opened(screen, w, h, ppd);
+            app.state.recovery_partitions = true;
+            app.state.keep_recovery = true;
+            app.state.source = Source::File(Place::Storage);
+            app.set_boot_slots(Ok(BootSlots { active: Slot::B, bootable: [false, true], successful: [false, true] }));
+            app.state.update = stage;
+            app.state.abandon = option;
+            if screen == Screen::Installing {
+                app.state.install = Install::Confirming { version: Some("OS4.0.9.0.XPACNXM".into()), wipe: false };
+            } else if screen == Screen::Update && option != Abandon::Hidden {
+                app.state.package_name = Some("HyperOS-full.zip".into());
+                app.state.retry_package = Some(("downloaded_rom/HyperOS-full.zip".into(), 7_000_000_000));
+                if option == Abandon::Ready {
+                    let mut details = skyward_install::ota::Diagnostics::default();
+                    details.record("system_dlkm_a-cow-img");
+                    details.record("Can't open COW device");
+                    details.record("CancelUpdate() failed");
+                    app.state.engine_issue = details.failure(Some(7), Some(1));
+                }
+            }
+            let mut canvas = whole_page(&mut app, &fonts, phone);
+            let theme = app.theme();
+            let frame = app.whole_frame(&fonts, phone);
+            if frame.header {
+                widgets::big_title(&theme, &fonts, &frame.title).draw(&mut canvas, 0.0, 0.0, theme.pal.text, 1.0);
+            }
+            write_png(&out.join(format!("{name}.png")), &canvas)?;
+        }
+        return Ok(());
+    }
     let pattern = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
     // Whole pages, the way a long screenshot shows them. The About page's
     // field is drawn only on screen, so it appears among the moments below.

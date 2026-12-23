@@ -110,38 +110,38 @@ red = "Red · Verification failed"
 
 # Where a system update that merges after it starts stands.
 [snapshot]
-none = "No update waiting to merge"
-written = "Update written, waiting to merge"
+none = "No pending system update"
+written = "System update incomplete"
 merging = "Merging the update"
 failed = "The update failed to merge"
-unreadable = "Couldn't read the update's status"
+unreadable = "Couldn't confirm the update status"
 
 # Why partitions in super are not flashed while an update is in flight.
 [snapshot.flash]
-until_merged = "Partitions in super aren't flashed until the update merges"
+until_merged = "Partitions in super can't be flashed while a system update is pending"
 until_dealt_with = "Partitions in super aren't flashed until the system deals with the update"
 until_read = "Partitions in super aren't flashed until the update's status can be read"
 
 # Why the slot to start next stays as it is.
 [snapshot.slot]
-until_merged = "The boot slot isn't switched until the update merges."
+until_merged = "The boot slot can't be switched while a system update is pending."
 until_dealt_with = "The boot slot isn't switched until the system deals with the update."
 until_read = "The boot slot isn't switched until the update's status can be read."
 
 # Why the second system does not start yet.
 [snapshot.second_system]
-until_merged = "The second system doesn't start until the system update merges. Start the main system first, and let the update merge."
+until_merged = "The second system can't start while a system update is pending. Check the update status in the main system first."
 until_dealt_with = "The second system doesn't start until the main system deals with the update."
 until_read = "The second system doesn't start until the update's status can be read."
 
 # What an install script that writes to super does to the update.
 [snapshot.script]
-unmerged = "A system update hasn't finished merging. A flashable zip that rewrites partitions in super keeps it from ever finishing."
+unmerged = "A system update is incomplete. Flashing a zip that rewrites partitions in super may prevent the update from finishing."
 failed = "A system update failed to merge, and the system has to deal with it. A flashable zip that rewrites partitions in super keeps it from ever finishing."
 
 # Why the slot's partitions in super are not backed up.
 [snapshot.backup]
-until_merged = "System partitions aren't backed up until the update merges"
+until_merged = "System partitions can't be backed up while a system update is pending"
 until_dealt_with = "System partitions aren't backed up until the system deals with the update"
 until_read = "System partitions aren't backed up until the update's status can be read"
 
@@ -174,8 +174,8 @@ unfinished = "The switch of systems cut off last time couldn't be finished: {why
 # Why backing up, or restoring, did not start.
 [backup.refused]
 room = "Not enough storage. The backup needs {needed}, and {free} is free."
-backup_until_merged = "System partitions aren't backed up until the update merges. You can see it in Advanced > System update."
-restore_until_merged = "The boot and system partitions aren't restored until the update merges. You can see it in Advanced > System update."
+backup_until_merged = "System partitions can't be backed up while a system update is pending. Check the status in Advanced > System update."
+restore_until_merged = "Boot and system partitions can't be restored while a system update is pending. Check the status in Advanced > System update."
 backup_until_dealt_with = "The update failed to merge. System partitions aren't backed up until the system deals with it."
 restore_until_dealt_with = "The update failed to merge. The boot and system partitions aren't restored until the system deals with it."
 backup_until_read = "System partitions aren't backed up while the update's status can't be read."
@@ -184,12 +184,44 @@ other_phone = "This backup is from another device ({device}) and can't be restor
 resized = "{name} isn't the size it was at the backup, so the system may have been updated. The backup's system partitions can't be restored to the current system."
 older_android = "This backup's data partition is from Android {was}, and this phone runs Android {now}. An older Android can't read it, so it can't be restored."
 
+# Canceling one system update without deleting the downloaded package.
+[update.abandon]
+deferred = "Temporary images are disabled. Space will be reclaimed later; preflight can continue."
+review = "Review previous update"
+recheck_package = "Recheck original package"
+last_failure = "Previous system install failed"
+cow_failure = "Cannot open snapshot device"
+cancel_failed = "Cancellation incomplete"
+title = "Cancel this update"
+note = "This cancels the system update and keeps the downloaded package. It won't be installed automatically."
+refresh = "Check status again"
+unavailable = "This recovery doesn't support canceling system updates."
+in_use = "The current system relies on the update snapshots, so this update can't be canceled."
+unsafe_slot = "Can't confirm that the original system can boot safely. The update can't be canceled yet."
+unknown = "The update status is unclear. Check it again before canceling."
+needs_system = "Temporary images remain, so installation is blocked for now. Repeated reboots aren't necessary."
+failed = "Couldn't confirm that the update was canceled. Check the status again."
+cleared = "Update canceled. The downloaded package was kept."
+busy = "Canceling update"
+checked = "Status checked again"
+unchanged = "Status checked again. No change."
+check_failed = "Check incomplete. See details."
+image_missing = "The snapshot image table required for this update is missing. Can't confirm whether the update can be canceled."
+image_mismatch = "The snapshots don't match the image list. The update can't be canceled yet."
+image_invalid = "Couldn't verify the snapshot image table. The update can't be canceled yet."
+boot_conflict = "Boot control and the update records disagree. Installation is blocked for now."
+reclaimed_later = "Update canceled. Temporary space hasn't been reclaimed yet."
+orphan = "No update is in progress, but temporary images remain."
+no_merge = "No merge detected"
+local_record = "This is a local update record, not an online update."
+
 # What the update page says of where an update stands, and the line under
 # it on what comes next.
 [update.standing]
-records_unread = "Couldn't read the update's records in /metadata"
-not_written = "The update isn't fully written"
-goes_on_in_system = "Installing goes on once the system starts"
+needs_reboot = "Restart needed to finish the update"
+records_unread = "Check the status again before retrying the installation"
+not_written = "System update incomplete"
+goes_on_in_system = "This device has a record of an unfinished update"
 installed = "Update installed"
 starts_and_merges = "After a reboot the new system starts from slot {slot}, and merges once it has started"
 reboot_from_system = "Reboot from the system's System update to start slot {slot}'s new system"
@@ -204,7 +236,7 @@ cleared_next_start = "The files the update left are cleared when the system next
 # Where an update stands, beside the entry of its page.
 [update.value]
 none = "None"
-not_written = "Not fully written"
+not_written = "Incomplete"
 installed = "Installed"
 waiting = "Waiting to merge"
 merging = "Merging"
@@ -259,7 +291,7 @@ storage = "Couldn't wipe internal storage."
 
 # Why wiping did not start or stopped short.
 [wipe.stopped]
-update_unfinished = "The current slot's system update hasn't finished, so nothing can be wiped yet. Merge it in Advanced > System update, then try again."
+update_unfinished = "The current slot's system update is incomplete, so nothing can be wiped yet. Check the status in Advanced > System update before trying again."
 update_merging = "A system update is merging, so nothing can be wiped yet. You can see it in Advanced > System update; try again once it has merged."
 update_failed = "A system update failed to merge, so nothing can be wiped yet. Start the system to deal with it, then try again."
 not_rebuilt = "This phone's system doesn't make an emptied data partition anew when it starts, so it can't be wiped."
@@ -424,7 +456,7 @@ older_patch = "This package's security patch is {package}, older than the curren
 no_partition = "This phone has no partition this image can be flashed to."
 battery = "The battery is at {level}%. Charge it past {least}%, then try again."
 # `standing` is one of the lines under `snapshot`.
-pending = "{standing}. Reboot to the system to finish the last update, then try again."
+pending = "{standing}. Check the status in Advanced > System update before trying again."
 old_host = "The computer's adb is too old. Update Android SDK Platform-Tools, then try again."
 unsigned = "This zip isn't signed. Turn off “Verify zip signatures”, then try again."
 unverified = "This zip's signature didn't verify. Turn off “Verify zip signatures”, then try again."
@@ -835,6 +867,8 @@ other = "Try again in {n} seconds"
 # The install page: the system on the phone now, and where a package can
 # come from.
 [install]
+downloads = "Downloaded ROMs"
+reboot_once = "Reboot after successful installation"
 current_system = "Current system"
 security_patch = "Security patch"
 slot_detail = "{slot}, and a system update installs to slot {other}"

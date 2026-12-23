@@ -87,33 +87,33 @@ orange = "Orange · Déverrouillé, système non vérifié"
 red = "Rouge · Échec de la vérification"
 
 [snapshot]
-none = "Aucune mise à jour en attente de fusion"
-written = "Mise à jour écrite, en attente de fusion"
+none = "Aucune mise à jour du système en attente"
+written = "Mise à jour du système inachevée"
 merging = "Fusion de la mise à jour en cours"
 failed = "Échec de la fusion de la mise à jour"
-unreadable = "Impossible de lire l’état de la mise à jour"
+unreadable = "Impossible de confirmer l’état de la mise à jour"
 
 [snapshot.flash]
-until_merged = "Les partitions de super ne sont pas flashées avant la fusion de la mise à jour"
+until_merged = "Impossible de flasher les partitions de super tant qu’une mise à jour du système est en attente"
 until_dealt_with = "Les partitions de super ne sont pas flashées tant que le système n’a pas traité la mise à jour"
 until_read = "Les partitions de super ne sont pas flashées tant que l’état de la mise à jour est illisible"
 
 [snapshot.slot]
-until_merged = "Le slot de démarrage ne bascule pas avant la fusion de la mise à jour."
+until_merged = "Impossible de changer de slot de démarrage tant qu’une mise à jour du système est en attente."
 until_dealt_with = "Le slot de démarrage ne bascule pas tant que le système n’a pas traité la mise à jour."
 until_read = "Le slot de démarrage ne bascule pas tant que l’état de la mise à jour est illisible."
 
 [snapshot.second_system]
-until_merged = "Le second système ne démarre pas avant la fusion de la mise à jour du système. Démarrez d’abord le système principal et laissez la mise à jour fusionner."
+until_merged = "Le second système ne peut pas démarrer tant qu’une mise à jour est en attente. Vérifiez d’abord son état dans le système principal."
 until_dealt_with = "Le second système ne démarre pas tant que le système principal n’a pas traité la mise à jour."
 until_read = "Le second système ne démarre pas tant que l’état de la mise à jour est illisible."
 
 [snapshot.script]
-unmerged = "Une mise à jour du système n’a pas fini de fusionner. Un zip flashable qui réécrit des partitions de super l’empêche définitivement de se terminer."
+unmerged = "Une mise à jour du système n’est pas terminée. Flasher un zip qui réécrit des partitions de super risque de l’empêcher de se terminer."
 failed = "La fusion d’une mise à jour du système a échoué, et le système doit la traiter. Un zip flashable qui réécrit des partitions de super l’empêche définitivement de se terminer."
 
 [snapshot.backup]
-until_merged = "Les partitions système ne sont pas sauvegardées avant la fusion de la mise à jour"
+until_merged = "Impossible de sauvegarder les partitions système tant qu’une mise à jour est en attente"
 until_dealt_with = "Les partitions système ne sont pas sauvegardées tant que le système n’a pas traité la mise à jour"
 until_read = "Les partitions système ne sont pas sauvegardées tant que l’état de la mise à jour est illisible"
 
@@ -140,8 +140,8 @@ unfinished = "Le basculement de système interrompu la dernière fois n’a pas 
 
 [backup.refused]
 room = "Stockage insuffisant. La sauvegarde nécessite {needed}, contre {free} d’espace libre."
-backup_until_merged = "Les partitions système ne sont pas sauvegardées avant la fusion de la mise à jour. Vous pouvez la suivre dans «\u00A0Avancé > Mise à jour du système\u00A0»."
-restore_until_merged = "Les partitions de démarrage et les partitions système ne sont pas restaurées avant la fusion de la mise à jour. Vous pouvez la suivre dans «\u00A0Avancé > Mise à jour du système\u00A0»."
+backup_until_merged = "Impossible de sauvegarder les partitions système tant qu’une mise à jour est en attente. Consultez son état dans «\u00A0Avancé > Mise à jour du système\u00A0»."
+restore_until_merged = "Impossible de restaurer les partitions de démarrage et les partitions système tant qu’une mise à jour est en attente. Consultez son état dans «\u00A0Avancé > Mise à jour du système\u00A0»."
 backup_until_dealt_with = "La fusion de la mise à jour a échoué. Les partitions système ne sont pas sauvegardées tant que le système ne l’a pas traitée."
 restore_until_dealt_with = "La fusion de la mise à jour a échoué. Les partitions de démarrage et les partitions système ne sont pas restaurées tant que le système ne l’a pas traitée."
 backup_until_read = "Les partitions système ne sont pas sauvegardées tant que l’état de la mise à jour est illisible."
@@ -150,10 +150,41 @@ other_phone = "Cette sauvegarde provient d’un autre appareil ({device}) et ne 
 resized = "La taille de {name} a changé depuis la sauvegarde\u00A0; le système a peut-être été mis à jour. Les partitions système de la sauvegarde ne peuvent pas être restaurées sur le système actuel."
 older_android = "La partition data de cette sauvegarde vient d’Android {was}, et ce téléphone utilise Android {now}. Un Android plus ancien ne peut pas la lire\u00A0; elle ne peut donc pas être restaurée."
 
+[update.abandon]
+deferred = "Images temporaires désactivées. L’espace sera libéré plus tard. La vérification peut continuer."
+review = "Examiner la mise à jour précédente"
+recheck_package = "Revérifier le paquet initial"
+last_failure = "Échec de la dernière installation"
+cow_failure = "Impossible d’ouvrir le périphérique d’instantané"
+cancel_failed = "Annulation incomplète"
+title = "Annuler cette mise à jour"
+note = "La mise à jour du système sera annulée. Le paquet téléchargé sera conservé et ne sera pas installé automatiquement."
+refresh = "Revérifier l’état"
+unavailable = "Cet environnement de récupération ne permet pas d’annuler les mises à jour du système."
+in_use = "Le système actuel a besoin des instantanés de la mise à jour. Impossible de l’annuler."
+unsafe_slot = "Impossible de confirmer que le système d’origine peut démarrer sans risque. La mise à jour ne peut pas être annulée."
+unknown = "L’état de la mise à jour est incertain. Vérifiez-le à nouveau avant de l’annuler."
+needs_system = "Des images temporaires sont encore présentes. Installation impossible pour l’instant. Inutile de redémarrer plusieurs fois."
+failed = "Impossible de confirmer l’annulation. Vérifiez à nouveau l’état de la mise à jour."
+cleared = "Mise à jour annulée. Le paquet téléchargé a été conservé."
+busy = "Annulation de la mise à jour"
+checked = "État revérifié"
+unchanged = "État revérifié. Aucun changement."
+check_failed = "Vérification inachevée. Consultez le motif."
+image_missing = "La table des images d’instantanés requise pour la mise à jour est absente. Impossible de confirmer si l’annulation est possible."
+image_mismatch = "Les instantanés ne correspondent pas à la liste des images. Impossible d’annuler la mise à jour pour l’instant."
+image_invalid = "Impossible de vérifier la table des images d’instantanés. La mise à jour ne peut pas être annulée pour l’instant."
+boot_conflict = "Les données de contrôle du démarrage et les enregistrements de mise à jour ne concordent pas. Installation impossible pour l’instant."
+reclaimed_later = "Mise à jour annulée. L’espace temporaire n’a pas encore été libéré."
+orphan = "Aucune mise à jour en cours, mais des images temporaires sont encore présentes."
+no_merge = "Aucune fusion détectée"
+local_record = "Il s’agit d’un enregistrement local, pas d’une mise à jour en ligne."
+
 [update.standing]
-records_unread = "Impossible de lire les enregistrements de la mise à jour dans /metadata"
-not_written = "La mise à jour n’est pas entièrement écrite"
-goes_on_in_system = "L’installation reprend au démarrage du système"
+needs_reboot = "Redémarrage requis pour terminer"
+records_unread = "Vérifiez à nouveau l’état avant de relancer l’installation"
+not_written = "Mise à jour du système inachevée"
+goes_on_in_system = "Cet appareil garde la trace d’une mise à jour inachevée"
 installed = "Mise à jour installée"
 starts_and_merges = "Après un redémarrage, le nouveau système démarre depuis le slot {slot} et fusionne une fois démarré"
 reboot_from_system = "Redémarrez depuis «\u00A0Mise à jour du système\u00A0» dans le système pour lancer le nouveau système du slot {slot}"
@@ -167,7 +198,7 @@ cleared_next_start = "Les fichiers laissés par la mise à jour sont supprimés 
 
 [update.value]
 none = "Aucune"
-not_written = "Écriture incomplète"
+not_written = "Inachevée"
 installed = "Installée"
 waiting = "En attente de fusion"
 merging = "Fusion en cours"
@@ -217,7 +248,7 @@ settings = "Impossible d’effacer les comptes, les paramètres et les données 
 storage = "Impossible d’effacer le stockage interne."
 
 [wipe.stopped]
-update_unfinished = "La mise à jour du système du slot actuel n’est pas terminée\u00A0; rien ne peut être effacé pour l’instant. Fusionnez-la dans «\u00A0Avancé > Mise à jour du système\u00A0», puis réessayez."
+update_unfinished = "La mise à jour du système du slot actuel n’est pas terminée. Aucun effacement n’est possible pour l’instant. Consultez l’état dans «\u00A0Avancé > Mise à jour du système\u00A0» avant de réessayer."
 update_merging = "Une mise à jour du système est en cours de fusion\u00A0; rien ne peut être effacé pour l’instant. Vous pouvez la suivre dans «\u00A0Avancé > Mise à jour du système\u00A0»\u00A0; réessayez une fois la fusion terminée."
 update_failed = "La fusion d’une mise à jour du système a échoué\u00A0; rien ne peut être effacé pour l’instant. Démarrez le système pour la traiter, puis réessayez."
 not_rebuilt = "Le système de ce téléphone ne recrée pas une partition data vidée lorsqu’il démarre\u00A0; elle ne peut donc pas être effacée."
@@ -368,7 +399,7 @@ older = "Ce package ({package}) a été compilé avant le système actuel ({inst
 older_patch = "Le correctif de sécurité de ce package ({package}) est antérieur à celui du système actuel ({installed})."
 no_partition = "Ce téléphone n’a aucune partition sur laquelle flasher cette image."
 battery = "La batterie est à {level}\u00A0%. Chargez-la à plus de {least}\u00A0%, puis réessayez."
-pending = "{standing}. Redémarrez le système pour terminer la dernière mise à jour, puis réessayez."
+pending = "{standing}. Consultez l’état dans «\u00A0Avancé > Mise à jour du système\u00A0» avant de réessayer."
 old_host = "La version d’adb de l’ordinateur est trop ancienne. Mettez à jour Android SDK Platform-Tools, puis réessayez."
 unsigned = "Ce zip n’est pas signé. Désactivez «\u00A0Vérifier la signature des zip\u00A0», puis réessayez."
 unverified = "La signature de ce zip n’a pas pu être vérifiée. Désactivez «\u00A0Vérifier la signature des zip\u00A0», puis réessayez."
@@ -734,6 +765,8 @@ many = "Réessayez dans {n} secondes"
 other = "Réessayez dans {n} secondes"
 
 [install]
+downloads = "ROM téléchargées"
+reboot_once = "Redémarrer si l’installation réussit"
 current_system = "Système actuel"
 security_patch = "Correctif de sécurité"
 slot_detail = "{slot}, et une mise à jour du système s’installe dans le slot {other}"

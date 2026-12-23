@@ -87,33 +87,33 @@ orange = "Oranye · Tidak terkunci, sistem tidak diverifikasi"
 red = "Merah · Verifikasi gagal"
 
 [snapshot]
-none = "Tidak ada update untuk digabungkan"
-written = "Update sudah ditulis, menunggu digabungkan"
+none = "Tidak ada update sistem yang tertunda"
+written = "Update sistem belum selesai"
 merging = "Menggabungkan update"
 failed = "Update gagal digabungkan"
-unreadable = "Tidak dapat membaca status update"
+unreadable = "Status update belum dapat dipastikan"
 
 [snapshot.flash]
-until_merged = "Partisi di super tidak di-flash sampai update selesai digabungkan"
+until_merged = "Partisi di super tidak dapat di-flash selama update sistem belum selesai"
 until_dealt_with = "Partisi di super tidak di-flash sampai sistem menangani update tersebut"
 until_read = "Partisi di super tidak di-flash sampai status update dapat dibaca"
 
 [snapshot.slot]
-until_merged = "Slot boot tidak dialihkan sampai update selesai digabungkan."
+until_merged = "Slot boot tidak dapat dialihkan selama update sistem belum selesai."
 until_dealt_with = "Slot boot tidak dialihkan sampai sistem menangani update tersebut."
 until_read = "Slot boot tidak dialihkan sampai status update dapat dibaca."
 
 [snapshot.second_system]
-until_merged = "Sistem kedua tidak dimulai sampai update sistem selesai digabungkan. Mulai sistem utama dulu, dan biarkan update digabungkan."
+until_merged = "Sistem kedua tidak dapat dimulai selama update belum selesai. Periksa dahulu status update di sistem utama."
 until_dealt_with = "Sistem kedua tidak dimulai sampai sistem utama menangani update tersebut."
 until_read = "Sistem kedua tidak dimulai sampai status update dapat dibaca."
 
 [snapshot.script]
-unmerged = "Update sistem belum selesai digabungkan. Zip flashable yang menulis ulang partisi di super membuat update itu tidak akan pernah selesai."
+unmerged = "Update sistem belum selesai. Mem-flash file zip yang menulis ulang partisi di super dapat menghalangi penyelesaian update."
 failed = "Update sistem gagal digabungkan, dan sistem harus menanganinya. Zip flashable yang menulis ulang partisi di super membuat update itu tidak akan pernah selesai."
 
 [snapshot.backup]
-until_merged = "Partisi sistem tidak dicadangkan sampai update selesai digabungkan"
+until_merged = "Partisi sistem tidak dapat dicadangkan selama update belum selesai"
 until_dealt_with = "Partisi sistem tidak dicadangkan sampai sistem menangani update tersebut"
 until_read = "Partisi sistem tidak dicadangkan sampai status update dapat dibaca"
 
@@ -140,8 +140,8 @@ unfinished = "Peralihan sistem yang terputus sebelumnya tidak dapat diselesaikan
 
 [backup.refused]
 room = "Penyimpanan tidak cukup. Cadangan memerlukan {needed}, sedangkan ruang kosong {free}."
-backup_until_merged = "Partisi sistem tidak dicadangkan sampai update selesai digabungkan. Anda dapat melihatnya di Lanjutan > Update sistem."
-restore_until_merged = "Partisi boot dan partisi sistem tidak dipulihkan sampai update selesai digabungkan. Anda dapat melihatnya di Lanjutan > Update sistem."
+backup_until_merged = "Partisi sistem tidak dapat dicadangkan selama update belum selesai. Periksa statusnya di Lanjutan > Update sistem."
+restore_until_merged = "Partisi boot dan partisi sistem tidak dapat dipulihkan selama update belum selesai. Periksa statusnya di Lanjutan > Update sistem."
 backup_until_dealt_with = "Update gagal digabungkan. Partisi sistem tidak dicadangkan sampai sistem menanganinya."
 restore_until_dealt_with = "Update gagal digabungkan. Partisi boot dan partisi sistem tidak dipulihkan sampai sistem menanganinya."
 backup_until_read = "Partisi sistem tidak dicadangkan selama status update tidak dapat dibaca."
@@ -150,10 +150,41 @@ other_phone = "Cadangan ini berasal dari perangkat lain ({device}) dan tidak dap
 resized = "Ukuran {name} berbeda dengan saat pencadangan, jadi sistem mungkin sudah diupdate. Partisi sistem dalam cadangan ini tidak dapat dipulihkan ke sistem saat ini."
 older_android = "Partisi data dalam cadangan ini berasal dari Android {was}, sedangkan ponsel ini menjalankan Android {now}. Android yang lebih lama tidak dapat membacanya, jadi tidak dapat dipulihkan."
 
+[update.abandon]
+deferred = "Citra sementara dinonaktifkan. Ruang akan dipulihkan nanti. Pemeriksaan bisa dilanjutkan."
+review = "Tinjau pembaruan sebelumnya"
+recheck_package = "Periksa kembali paket asli"
+last_failure = "Pemasangan sistem sebelumnya gagal"
+cow_failure = "Tidak bisa membuka perangkat snapshot"
+cancel_failed = "Pembatalan belum selesai"
+title = "Batalkan update ini"
+note = "Update sistem ini akan dibatalkan. Paket yang sudah diunduh tetap disimpan dan tidak akan diinstal secara otomatis."
+refresh = "Periksa ulang status"
+unavailable = "Lingkungan pemulihan ini tidak mendukung pembatalan update sistem."
+in_use = "Sistem saat ini memerlukan snapshot update, jadi update tidak dapat dibatalkan."
+unsafe_slot = "Belum dapat dipastikan apakah sistem semula dapat melakukan booting dengan aman. Update belum dapat dibatalkan."
+unknown = "Status update belum jelas. Periksa lagi sebelum membatalkan update."
+needs_system = "Masih ada image sementara, jadi penginstalan belum dapat dilakukan. Tidak perlu memulai ulang perangkat berulang kali."
+failed = "Pembatalan update belum dapat dipastikan. Periksa kembali statusnya."
+cleared = "Update dibatalkan. Paket yang sudah diunduh tetap disimpan."
+busy = "Membatalkan update"
+checked = "Status sudah diperiksa ulang"
+unchanged = "Sudah diperiksa ulang. Status tidak berubah."
+check_failed = "Pemeriksaan belum selesai. Lihat penyebabnya."
+image_missing = "Tabel image snapshot yang diperlukan untuk update tidak ditemukan. Belum dapat dipastikan apakah update bisa dibatalkan."
+image_mismatch = "Snapshot tidak cocok dengan daftar image. Update belum dapat dibatalkan."
+image_invalid = "Tabel image snapshot tidak dapat diverifikasi. Update belum dapat dibatalkan."
+boot_conflict = "Data kontrol boot tidak cocok dengan catatan update. Penginstalan belum dapat dilakukan."
+reclaimed_later = "Update dibatalkan. Ruang penyimpanan sementara belum dikosongkan."
+orphan = "Tidak ada update yang berjalan, tetapi masih ada image sementara."
+no_merge = "Tidak terdeteksi adanya penggabungan"
+local_record = "Ini adalah catatan update di perangkat, bukan update online."
+
 [update.standing]
-records_unread = "Tidak dapat membaca catatan update di /metadata"
-not_written = "Update belum selesai ditulis"
-goes_on_in_system = "Penginstalan berlanjut setelah sistem booting"
+needs_reboot = "Mulai ulang untuk menyelesaikan pembaruan"
+records_unread = "Periksa kembali statusnya sebelum mencoba menginstal lagi"
+not_written = "Update sistem belum selesai"
+goes_on_in_system = "Perangkat ini menyimpan catatan update yang belum selesai"
 installed = "Update terinstal"
 starts_and_merges = "Setelah mulai ulang, sistem baru booting dari slot {slot}, lalu update digabungkan"
 reboot_from_system = "Mulai ulang dari Update sistem di sistem untuk memulai sistem baru di slot {slot}"
@@ -167,7 +198,7 @@ cleared_next_start = "File sisa update dibersihkan saat sistem booting berikutny
 
 [update.value]
 none = "Tidak ada"
-not_written = "Belum selesai ditulis"
+not_written = "Belum selesai"
 installed = "Terinstal"
 waiting = "Menunggu digabungkan"
 merging = "Menggabungkan"
@@ -217,7 +248,7 @@ settings = "Tidak dapat menghapus akun, setelan, dan data sistem."
 storage = "Tidak dapat menghapus penyimpanan internal."
 
 [wipe.stopped]
-update_unfinished = "Update sistem di slot saat ini belum selesai, jadi belum ada yang dapat dihapus. Gabungkan di Lanjutan > Update sistem, lalu coba lagi."
+update_unfinished = "Update sistem di slot saat ini belum selesai, jadi belum ada yang dapat dihapus. Periksa statusnya di Lanjutan > Update sistem sebelum mencoba lagi."
 update_merging = "Update sistem sedang digabungkan, jadi belum ada yang dapat dihapus. Anda dapat melihatnya di Lanjutan > Update sistem; coba lagi setelah selesai digabungkan."
 update_failed = "Update sistem gagal digabungkan, jadi belum ada yang dapat dihapus. Mulai sistem untuk menanganinya, lalu coba lagi."
 not_rebuilt = "Sistem ponsel ini tidak membuat ulang partisi data yang dikosongkan saat booting, jadi partisi itu tidak dapat dihapus."
@@ -362,7 +393,7 @@ older = "Paket ini dibuat pada {package}, lebih lama daripada sistem saat ini ya
 older_patch = "Patch keamanan paket ini {package}, lebih lama daripada {installed} milik sistem saat ini."
 no_partition = "Ponsel ini tidak memiliki partisi yang dapat di-flash dengan image ini."
 battery = "Baterai {level}%. Isi daya hingga di atas {least}%, lalu coba lagi."
-pending = "{standing}. Mulai ulang ke sistem untuk menyelesaikan update terakhir, lalu coba lagi."
+pending = "{standing}. Periksa statusnya di Lanjutan > Update sistem sebelum mencoba lagi."
 old_host = "Versi adb di komputer terlalu lama. Update Android SDK Platform-Tools, lalu coba lagi."
 unsigned = "Zip ini tidak ditandatangani. Nonaktifkan “Verifikasi tanda tangan zip”, lalu coba lagi."
 unverified = "Tanda tangan zip ini gagal diverifikasi. Nonaktifkan “Verifikasi tanda tangan zip”, lalu coba lagi."
@@ -722,6 +753,8 @@ try_later = "Coba lagi nanti"
 other = "Coba lagi dalam {n} detik"
 
 [install]
+downloads = "ROM yang diunduh"
+reboot_once = "Mulai ulang setelah berhasil memasang"
 current_system = "Sistem saat ini"
 security_patch = "Patch keamanan"
 slot_detail = "{slot}, dan update sistem diinstal ke slot {other}"

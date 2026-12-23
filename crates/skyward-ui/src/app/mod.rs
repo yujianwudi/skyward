@@ -33,7 +33,7 @@ use skyward_net::saved::{Saved, SavedNetworks, SSID_MAX};
 use skyward_net::supplicant::Security;
 use skyward_net::wlan::{Joined, Network, Power, Stage as Joining, Traffic, Wlan};
 use skyward_systems::{Other, Overview, Who};
-use skyward_vab::{BootSlots, Hold, Slot, SnapshotState, Standing};
+use skyward_vab::{Abandon, BootSlots, Hold, Slot, SnapshotState, Standing};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -165,6 +165,8 @@ pub enum Screen {
     /// Where an update the system installed stands, and merging it into
     /// the slot it went to.
     Update,
+    /// Review the last check and swipe to abandon this system update.
+    AbandonUpdate,
     /// Skyward's newest release, and updating to it: its build for the
     /// phone downloaded and written into the recovery partitions.
     SkywardUpdate,
@@ -248,6 +250,8 @@ pub enum Confirm {
     RunScript,
     /// Merge the update that waits in the slot the phone runs from.
     Merge,
+    /// Abandon an unfinished update, keeping its package.
+    AbandonUpdate,
     /// Give the data partition's files the SELinux labels the installed
     /// system's rules give them.
     Relabel,
@@ -450,6 +454,8 @@ pub enum Action {
     PickSecurity(Security),
     /// Close the list open over the page, choosing nothing.
     CloseChoices,
+    /// Read the local update again without contacting the update server.
+    RefreshUpdate,
     /// Ask the update server for the newest system.
     CheckUpdate,
     /// Download the newest system's full package, or carry on downloading
@@ -458,6 +464,12 @@ pub enum Action {
     StopDownload,
     /// Install the full package downloaded.
     InstallDownloaded,
+    /// Recheck the same local package that led to a pending update.
+    RetryUpdate,
+    /// Browse local downloads without an online version query.
+    BrowseDownloads,
+    /// Reboot only after successful installation of this particular update.
+    RebootOnce,
     /// Ask GitHub for Skyward's newest release.
     CheckSkyward,
     /// Download the newest release's build for the phone and write it into
@@ -681,8 +693,14 @@ pub enum Effect {
     NameBackup { place: Place, folder: String, name: Option<String>, note: Option<String> },
     /// Stop the backup under way, or the check before a restore.
     StopBackup,
-    /// Read where the update stands, telling it with [`App::set_update`].
+    /// Read where the update stands, telling it with [`App::set_update`]
+    /// and then [`App::set_abandon`].
     ReadUpdate,
+    /// A manual local recheck always reports its result, even when unchanged.
+    RefreshUpdate,
+    /// Check again, abandon only if safe, then report the observed state
+    /// with [`App::set_update`] and [`App::abandon_finished`].
+    AbandonUpdate,
     /// Turn the WLAN on or off; how it stands comes back with
     /// [`App::set_wlan`].
     Wlan(bool),
@@ -1537,7 +1555,7 @@ impl App {
 
     /// Whether an edge-swipe back gesture can leave the current page.
     pub(super) fn can_edge_back(&self) -> bool {
-        self.stack.len() > self.min_stack() || (self.split_active() && self.screen() == Screen::Search)
+        !self.state.abandoning && (self.stack.len() > self.min_stack() || (self.split_active() && self.screen() == Screen::Search))
     }
 
     /// Drop width-dependent rendering caches when switching between fullscreen and split view.

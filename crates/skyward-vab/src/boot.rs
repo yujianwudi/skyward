@@ -63,6 +63,21 @@ pub fn next_slot() -> Result<Slot> {
     control.active()
 }
 
+/// Read both HAL reports from one boot-control connection. Do not lose
+/// the slot display merely because this HAL cannot report merge status.
+pub fn observation() -> Result<(BootSlots, Option<MergeStatus>)> {
+    let (binder, hardware) = (Binder::open()?, Binder::hardware()?);
+    let control = BootControl::open(&binder, &hardware)?;
+    Ok((control.slots()?, control.merge_status().ok()))
+}
+
+/// Same review used by the local status card, repeated before writes.
+pub fn install_phase() -> Result<crate::SnapshotState> {
+    let current = crate::current_slot()?.context("no booted slot")?;
+    let (slots, status) = observation()?;
+    Ok(crate::review_update(current, false, status.map(|hal| (slots, hal)))?.phase)
+}
+
 /// Call `method` of the newer kind with what `args` writes, and read what
 /// it answered with `answer`.
 fn newer<T>(control: &Handle, method: u32, args: impl FnOnce(&mut Parcel), answer: impl FnOnce(&mut Reader) -> Result<T>) -> Result<T> {

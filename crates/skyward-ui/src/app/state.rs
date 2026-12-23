@@ -87,6 +87,9 @@ pub struct State {
     pub source: Source,
     /// The name of the file being installed, when it is one on the phone.
     pub package_name: Option<String>,
+    /// Exact path and size of a locally chosen package, for a fresh preflight
+    /// from the update page. The source distinguishes a place from a full path.
+    pub retry_package: Option<(String, u64)>,
     /// What the install script last run showed, its latest lines.
     pub script_output: Vec<String>,
     /// A zip's install script runs only if the zip was signed with one of
@@ -98,6 +101,10 @@ pub struct State {
     /// Skyward goes back into the recovery partitions an install writes
     /// over.
     pub keep_recovery: bool,
+    /// One local, non-wiping full package only. Not a saved preference.
+    pub reboot_once: bool,
+    /// The most recent engine failure, never replaced by a preflight refusal.
+    pub engine_issue: Option<skyward_install::ota::Issue>,
     /// How Skyward went back into the recovery partitions the install
     /// wrote over, where it did.
     pub reflash: Option<Reflash>,
@@ -224,6 +231,11 @@ pub struct State {
     /// Where an update the system installed stands, as the runtime last
     /// read it.
     pub update: Standing,
+    /// Only a fresh, explicit Ready from the runtime permits a swipe.
+    pub abandon: Abandon,
+    pub abandoning: bool,
+    /// Whether the last failed install was writing a system update.
+    pub update_failed: bool,
     /// The WLAN, as the runtime last told it; none on a phone whose WLAN the
     /// recovery does not bring up.
     pub wlan: Option<Wlan>,
@@ -299,10 +311,13 @@ impl Default for State {
             install: Install::Idle,
             source: Source::Computer,
             package_name: None,
+            retry_package: None,
             script_output: Vec::new(),
             check_signature: false,
             recovery_partitions: false,
             keep_recovery: true,
+            reboot_once: false,
+            engine_issue: None,
             reflash: None,
             mounts: Ok(Vec::new()),
             mount_failure: None,
@@ -355,6 +370,9 @@ impl Default for State {
             fs_action: FsAction::Repair,
             part_work: None,
             update: Standing::None,
+            abandon: Abandon::Hidden,
+            abandoning: false,
+            update_failed: false,
             wlan: None,
             wlan_on: false,
             saved: SavedNetworks::default(),

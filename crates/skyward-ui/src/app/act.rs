@@ -5,8 +5,21 @@ use super::*;
 impl App {
     /// Carry out a tapped control.
     pub(super) fn act(&mut self, action: Action, now: u64) -> Vec<Effect> {
+        // A key or finger may be released after its original page is gone.
+        if self.state.abandoning {
+            return Vec::new();
+        }
         let l = self.state.lang;
         match action {
+            Action::Open(Screen::Update) if self.screen() == Screen::Installing => return self.review_update(),
+            Action::Open(Screen::AbandonUpdate) => {
+                if self.screen() == Screen::Update && self.state.can_abandon() {
+                    // Do not draw a live track until this read confirms the grant.
+                    self.state.abandon = Abandon::Unknown;
+                    self.open(Screen::AbandonUpdate);
+                    return vec![Effect::ReadUpdate];
+                }
+            }
             Action::Open(s) => {
                 if s == Screen::Search && self.screen() == Screen::Home && !self.split_active() {
                     // The bar moves up from where it stands unfolded: a
@@ -139,16 +152,33 @@ impl App {
                 }
                 _ => self.say(l.pick(INSTALL_UNFINISHED), now),
             },
+            Action::BrowseDownloads => {
+                if self.screen() == Screen::Install && self.state.data.storage_open() {
+                    self.open(Screen::Choose(Place::Storage));
+                    return vec![Effect::ReadPlace(Place::Storage, DOWNLOADS.into())];
+                }
+            }
+            Action::RebootOnce => {
+                if self.screen() == Screen::Installing && self.state.can_offer_reboot() {
+                    self.state.reboot_once = !self.state.reboot_once;
+                    self.refresh();
+                }
+            }
             Action::FlashPartition(k) => {
                 if let Install::Choosing(choice) = &mut self.state.install
-                    && choice.partitions[k].fits
+                    && choice.partitions.get(k).is_some_and(|p| p.fits)
                 {
+                    if choice.partition != Some(k) {
+                        choice.pick = Pick::Current;
+                    }
                     choice.partition = Some(k);
                     self.refresh();
                 }
             }
             Action::FlashSlots(pick) => {
-                if let Install::Choosing(choice) = &mut self.state.install {
+                if let Install::Choosing(choice) = &mut self.state.install
+                    && choice.chosen().is_some_and(|target| target.place == FlashPlace::Slotted)
+                {
                     choice.pick = pick;
                     self.refresh();
                 }
@@ -584,6 +614,11 @@ impl App {
                 self.state.adding.as_mut().expect("the protections open on the page that adds a network").choosing = false;
                 self.refresh();
             }
+            Action::RefreshUpdate => {
+                if self.screen() == Screen::Update {
+                    return vec![Effect::RefreshUpdate];
+                }
+            }
             // Asking takes a network, which the WLAN page joins.
             Action::CheckUpdate => {
                 if !self.state.online() {
@@ -623,9 +658,22 @@ impl App {
                 }
             }
             Action::InstallDownloaded => {
-                let name = self.state.newest().expect("the package installed is the newest system's").name.clone();
-                let Have::Whole(size) = self.state.have else { unreachable!("only a whole package is offered to install") };
-                return self.install_file(Place::Storage, format!("{DOWNLOADS}/{name}"), size, now);
+                if self.screen() == Screen::Update && self.state.can_start_update() && self.state.retry_package.is_none()
+                    && let (Some(release), Have::Whole(size)) = (self.state.newest(), self.state.have)
+                {
+                    return self.install_file(Place::Storage, format!("{DOWNLOADS}/{}", release.name), size, now);
+                }
+            }
+            Action::RetryUpdate => {
+                if self.screen() == Screen::Update && self.state.can_start_update() && self.state.retry_available()
+                    && let Some((path, size)) = self.state.retry_package.clone()
+                {
+                    return match self.state.source {
+                        Source::File(place) => self.install_file(place, path, size, now),
+                        Source::Opened { .. } => self.install_opened(path, size, now),
+                        _ => Vec::new(),
+                    };
+                }
             }
             // Asking takes a network, which the WLAN page joins.
             Action::CheckSkyward => {
@@ -845,6 +893,9 @@ impl App {
 
     /// What a swipe-to-confirm control slid to its end does.
     pub(super) fn confirmed(&mut self, which: Confirm, now: u64) -> Vec<Effect> {
+        if self.state.abandoning {
+            return Vec::new();
+        }
         let (l, mut fx) = (self.state.lang, Vec::new());
         match which {
             // Each of the reboot page's two controls restarts only to what
@@ -931,8 +982,17 @@ impl App {
                     fx.push(Effect::FactoryReset { keep, systems: self.state.keeps_systems() });
                 }
             }
+            Confirm::AbandonUpdate => {
+                if self.screen() == Screen::AbandonUpdate && self.state.can_abandon() {
+                    fx.extend(self.back(now));
+                    self.state.abandon = Abandon::Hidden;
+                    self.state.abandoning = true;
+                    self.refresh();
+                    fx.push(Effect::AbandonUpdate);
+                }
+            }
             Confirm::Merge => {
-                if self.state.update == Standing::Waiting {
+                if self.screen() == Screen::Update && self.state.can_merge() {
                     self.state.update = Standing::Merging(0.0);
                     self.refresh();
                     fx.push(Effect::Merge);

@@ -87,33 +87,33 @@ orange = "橙色 · 裝置已解鎖，不驗證系統"
 red = "紅色 · 驗證失敗"
 
 [snapshot]
-none = "沒有待合併的更新"
-written = "更新已寫入，等待合併"
+none = "沒有待處理的系統更新"
+written = "系統更新尚未完成"
 merging = "正在合併更新"
 failed = "更新合併失敗"
-unreadable = "無法讀取更新狀態"
+unreadable = "暫時無法確認更新狀態"
 
 [snapshot.flash]
-until_merged = "更新合併完成前，暫不刷寫 super 中的分割區"
+until_merged = "系統更新結束前，暫不刷寫 super 中的分割區"
 until_dealt_with = "在系統中處理完成前，暫不刷寫 super 中的分割區"
 until_read = "讀取到更新狀態前，暫不刷寫 super 中的分割區"
 
 [snapshot.slot]
-until_merged = "更新合併完成前，暫不切換啟動槽位。"
+until_merged = "系統更新結束前，暫不切換啟動槽位。"
 until_dealt_with = "在系統中處理完成前，暫不切換啟動槽位。"
 until_read = "讀取到更新狀態前，暫不切換啟動槽位。"
 
 [snapshot.second_system]
-until_merged = "系統更新合併完成前，暫不切換到第二系統。請先啟動主系統，等待更新合併完成。"
+until_merged = "系統更新結束前，暫不切換到第二系統。請先在主系統中查看更新狀態。"
 until_dealt_with = "在主系統中處理完成更新前，暫不切換到第二系統。"
 until_read = "讀取到更新狀態前，暫不切換到第二系統。"
 
 [snapshot.script]
-unmerged = "系統更新尚未完成合併。刷機包改寫 super 中的分割區，會導致這次更新無法完成。"
+unmerged = "系統更新尚未完成。刷機包若改寫 super 中的分割區，可能導致這次更新無法完成。"
 failed = "系統更新合併失敗，需在系統中處理。刷機包改寫 super 中的分割區，會導致這次更新無法完成。"
 
 [snapshot.backup]
-until_merged = "更新合併完成前，暫不備份系統分割區"
+until_merged = "系統更新結束前，暫不備份系統分割區"
 until_dealt_with = "在系統中處理完成前，暫不備份系統分割區"
 until_read = "讀取到更新狀態前，暫不備份系統分割區"
 
@@ -140,8 +140,8 @@ unfinished = "上次中斷的系統切換未能完成：{why}"
 
 [backup.refused]
 room = "儲存空間不足。備份需要 {needed}，可用空間為 {free}。"
-backup_until_merged = "更新合併完成前，暫不備份系統分割區。你可以在「進階 > 系統更新」中查看。"
-restore_until_merged = "更新合併完成前，暫不還原啟動分割區和系統分割區。你可以在「進階 > 系統更新」中查看。"
+backup_until_merged = "系統更新結束前，暫不備份系統分割區。你可以在「進階 > 系統更新」中查看狀態。"
+restore_until_merged = "系統更新結束前，暫不還原啟動分割區和系統分割區。你可以在「進階 > 系統更新」中查看狀態。"
 backup_until_dealt_with = "更新合併失敗。在系統中處理完成前，暫不備份系統分割區。"
 restore_until_dealt_with = "更新合併失敗。在系統中處理完成前，暫不還原啟動分割區和系統分割區。"
 backup_until_read = "無法讀取更新狀態，暫不備份系統分割區。"
@@ -150,10 +150,41 @@ other_phone = "這份備份來自其他裝置（{device}），無法還原到本
 resized = "{name} 的大小與備份時不同，系統可能已更新。這份備份中的系統分割區無法還原到目前的系統。"
 older_android = "這份備份的 data 分割區來自 Android {was}，本機目前為 Android {now}，無法還原到較舊的 Android 版本。"
 
+[update.abandon]
+deferred = "暫存映像已停用，空間待系統回收，不影響本次檢查。"
+review = "檢視並處理上次更新"
+recheck_package = "重新檢查原安裝套件"
+last_failure = "上次系統安裝失敗"
+cow_failure = "無法開啟快照裝置"
+cancel_failed = "取消未完成"
+title = "放棄這次更新"
+note = "取消這次系統更新，保留已下載的安裝套件。不會自動刷入。"
+refresh = "重新檢查狀態"
+unavailable = "目前的復原環境不支援取消系統更新。"
+in_use = "目前的系統依賴更新快照，無法取消這次更新。"
+unsafe_slot = "無法確認原系統能否安全啟動，暫時無法取消更新。"
+unknown = "更新狀態不明，暫時無法取消。請重新檢查狀態。"
+needs_system = "暫存映像檔仍在，暫時無法安裝。不必反覆重新啟動。"
+failed = "尚未確認是否已取消更新，請重新檢查狀態。"
+cleared = "已取消這次更新，已下載的安裝套件仍會保留。"
+busy = "正在取消更新"
+checked = "已重新檢查"
+unchanged = "已重新檢查，狀態未變"
+check_failed = "檢查未完成，請查看原因"
+image_missing = "缺少更新所需的快照映像檔清單，無法確認是否能取消更新。"
+image_mismatch = "快照與映像檔清單不符，暫時無法取消更新。"
+image_invalid = "無法驗證快照映像檔清單，暫時無法取消更新。"
+boot_conflict = "啟動控制資訊與更新記錄不符，暫時無法安裝。"
+reclaimed_later = "更新已取消，暫存空間尚待回收"
+orphan = "目前沒有更新工作，但仍有暫存映像檔"
+no_merge = "未偵測到合併作業"
+local_record = "這是本機的更新記錄，並非線上更新。"
+
 [update.standing]
-records_unread = "無法讀取 /metadata 中的更新記錄"
-not_written = "更新尚未寫入完成"
-goes_on_in_system = "啟動系統後將繼續安裝"
+needs_reboot = "需重新啟動以完成更新"
+records_unread = "請重新檢查狀態，確認前請勿重複安裝"
+not_written = "系統更新尚未完成"
+goes_on_in_system = "本機保留了尚未完成的更新記錄"
 installed = "更新已安裝"
 starts_and_merges = "重新啟動後將從槽位 {slot} 啟動新系統，啟動後自動合併"
 reboot_from_system = "需在系統的「系統更新」中重新啟動，才會從槽位 {slot} 啟動新系統"
@@ -167,7 +198,7 @@ cleared_next_start = "下次啟動系統時將清除更新留下的檔案"
 
 [update.value]
 none = "無"
-not_written = "尚未寫入完成"
+not_written = "未完成"
 installed = "已安裝"
 waiting = "等待合併"
 merging = "正在合併"
@@ -217,7 +248,7 @@ settings = "清除帳戶、設定和系統資料失敗。"
 storage = "清除內部儲存空間失敗。"
 
 [wipe.stopped]
-update_unfinished = "目前槽位的系統更新尚未完成，暫時無法清除。你可以在「進階 > 系統更新」中合併後重試。"
+update_unfinished = "目前槽位的系統更新尚未完成，暫時無法清除。請在「進階 > 系統更新」中查看狀態後再試一次。"
 update_merging = "系統更新正在合併，暫時無法清除。你可以在「進階 > 系統更新」中查看，合併完成後重試。"
 update_failed = "系統更新合併失敗，暫時無法清除。請先啟動系統處理後重試。"
 not_rebuilt = "本機系統開機時不會重新建立已清空的 data 分割區，無法清除。"
@@ -362,7 +393,7 @@ older = "這個更新檔的建置日期為 {package}，早於目前系統的 {in
 older_patch = "這個更新檔的安全性修補程式為 {package}，早於目前系統的 {installed}。"
 no_partition = "本機沒有可刷入這個映像檔的分割區。"
 battery = "電量僅剩 {level}%，請充電至 {least}% 以上後重試。"
-pending = "{standing}。請重新啟動到系統，完成上一次更新後重試。"
+pending = "{standing}。請在「進階 > 系統更新」中查看狀態後再試一次。"
 old_host = "電腦上的 adb 版本過舊，請更新 Android SDK Platform-Tools 後重試。"
 unsigned = "這個刷機包未簽署，請關閉「驗證刷機包簽章」後重試。"
 unverified = "這個刷機包未通過簽章驗證，請關閉「驗證刷機包簽章」後重試。"
@@ -722,6 +753,8 @@ try_later = "請稍後再試"
 other = "請在 {n} 秒後再試"
 
 [install]
+downloads = "已下載的 ROM"
+reboot_once = "安裝成功後重新啟動系統"
 current_system = "目前系統"
 security_patch = "安全性修補程式"
 slot_detail = "{slot}，系統更新將安裝到槽位 {other}"

@@ -7,7 +7,7 @@ use super::*;
 pub(super) fn sidebar_section(screen: Screen, of_restore: bool) -> Option<Screen> {
     match screen {
         Screen::About | Screen::Specs | Screen::License | Screen::FontLicense => Some(Screen::About),
-        Screen::Update => Some(Screen::Update),
+        Screen::Update | Screen::AbandonUpdate => Some(Screen::Update),
         Screen::Slot => Some(Screen::Slot),
         Screen::Systems => Some(Screen::Systems),
         Screen::Wlan | Screen::WlanPassword | Screen::WlanNetwork | Screen::WlanAdd => Some(Screen::Wlan),

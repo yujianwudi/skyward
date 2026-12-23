@@ -437,6 +437,10 @@ impl App {
         if drive == self.state.usb_drive {
             return Vec::new();
         }
+        // A newly inserted drive may have a different ROM at the same path.
+        if matches!(self.state.source, Source::File(Place::UsbDrive) | Source::Opened { drive: true }) {
+            self.state.retry_package = None;
+        }
         self.state.usb_drive = drive;
         self.state.drive = Folder::new("");
         self.refresh();
@@ -1334,4 +1338,19 @@ mod tests {
         app.set_files("/".into(), Ok(folders), LISTED);
         assert_eq!(lit(&mut app, &f, &i), Some(Stop::Hit(Action::OpenEntry(40))), "back up, the folder left is lit");
     }
+    #[test]
+    fn offline_downloads_use_the_picker_and_ignore_partial_files() {
+        let (f, i) = (fonts(), info());
+        let mut app = opened(Screen::Install, &f, &i);
+        assert!(app.act(Action::BrowseDownloads, 0).is_empty());
+        app.state.data = Data::Open;
+        app.refresh();
+        assert_eq!(tap(&mut app, &f, &i, Action::BrowseDownloads), [Effect::ReadPlace(Place::Storage, DOWNLOADS.into())]);
+        let files = vec![entry("rom.zip.part", FileKind::File), entry("rom.zip", FileKind::File)];
+        app.set_place(Place::Storage, DOWNLOADS.into(), Ok(files), LISTED);
+        assert_eq!(app.state.storage.entries.as_ref().unwrap().len(), 1);
+        assert_eq!(tap(&mut app, &f, &i, Action::ChooseEntry(0)), [Effect::InstallFile(Place::Storage, format!("{DOWNLOADS}/rom.zip"))]);
+        assert_eq!(app.state.check, Check::Idle);
+    }
+
 }

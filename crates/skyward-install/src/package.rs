@@ -328,4 +328,13 @@ METADATA_SIZE=1024
         assert_eq!(identify(Cursor::new(b"just some text".to_vec())).unwrap(), Package::Image(text), "no zip, and nothing an image is known by");
         assert_eq!(identify(Cursor::new(Vec::new())).unwrap(), Package::Image(Image { kind: image::ImageKind::Other, layout: image::Layout::whole(0) }));
     }
+    #[test]
+    fn a_script_never_runs_as_a_fallback_for_a_malformed_payload() {
+        let bytes = zip_with(&[
+            (UPDATE_BINARY, b"installer", CompressionMethod::Stored),
+            (PAYLOAD, b"partial", CompressionMethod::Stored),
+        ]);
+        assert!(identify(Cursor::new(&bytes)).is_err());
+    }
+
 }

@@ -131,6 +131,8 @@ pub enum Event {
     /// The install wrote over this recovery in the recovery partitions,
     /// which the screen asked to keep: how writing it back went.
     Reflashed(Reflash),
+    /// Original OTA error, independent of later preflight refusals.
+    EngineIssue(ota::Issue),
     /// In rescue, the computer asked for all user data to be erased: the
     /// screen erases it and says how that went with [`Command::Wiped`].
     Wipe,
